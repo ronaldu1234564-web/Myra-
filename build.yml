@@ -1,0 +1,724 @@
+name: Build Myra APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create Myra project files
+        run: |
+          mkdir -p "$(dirname settings.gradle.kts)"
+          cat > settings.gradle.kts <<'MYRA_EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "Myra"
+          include(":app")
+          MYRA_EOF
+          mkdir -p "$(dirname build.gradle.kts)"
+          cat > build.gradle.kts <<'MYRA_EOF'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          MYRA_EOF
+          mkdir -p "$(dirname gradle.properties)"
+          cat > gradle.properties <<'MYRA_EOF'
+          org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
+          android.nonTransitiveRClass=true
+          MYRA_EOF
+          mkdir -p "$(dirname app/build.gradle.kts)"
+          cat > app/build.gradle.kts <<'MYRA_EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "com.myra.app"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "com.myra.app"
+                  minSdk = 24
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+
+              buildTypes {
+                  release {
+                      isMinifyEnabled = false
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+          MYRA_EOF
+          mkdir -p "$(dirname app/src/main/AndroidManifest.xml)"
+          cat > app/src/main/AndroidManifest.xml <<'MYRA_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+              <queries>
+                  <intent>
+                      <action android:name="android.speech.RecognitionService" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.intent.action.TTS_SERVICE" />
+                  </intent>
+              </queries>
+
+              <application
+                  android:allowBackup="false"
+                  android:icon="@drawable/ic_myra"
+                  android:label="Myra"
+                  android:theme="@style/Theme.Myra">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:configChanges="orientation|screenSize|keyboardHidden"
+                      android:windowSoftInputMode="adjustResize">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+
+          </manifest>
+          MYRA_EOF
+          mkdir -p "$(dirname app/src/main/res/values/themes.xml)"
+          cat > app/src/main/res/values/themes.xml <<'MYRA_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="Theme.Myra" parent="android:Theme.Material.Light.NoActionBar" />
+          </resources>
+          MYRA_EOF
+          mkdir -p "$(dirname app/src/main/res/drawable/ic_myra.xml)"
+          cat > app/src/main/res/drawable/ic_myra.xml <<'MYRA_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="96dp"
+              android:height="96dp"
+              android:viewportWidth="96"
+              android:viewportHeight="96">
+              <path
+                  android:fillColor="#7B2FF7"
+                  android:pathData="M48,48m-48,0a48,48 0 1,1 96,0a48,48 0 1,1 -96,0" />
+              <path
+                  android:fillColor="#FFFFFF"
+                  android:pathData="M26,66 L26,30 L36,30 L48,50 L60,30 L70,30 L70,66 L62,66 L62,44 L50,64 L46,64 L34,44 L34,66 Z" />
+          </vector>
+          MYRA_EOF
+          mkdir -p "$(dirname app/src/main/java/com/myra/app/MainActivity.kt)"
+          cat > app/src/main/java/com/myra/app/MainActivity.kt <<'MYRA_EOF'
+          package com.myra.app
+
+          import android.Manifest
+          import android.app.Activity
+          import android.app.AlertDialog
+          import android.content.Context
+          import android.content.Intent
+          import android.content.SharedPreferences
+          import android.content.pm.PackageManager
+          import android.graphics.Color
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
+          import android.os.Bundle
+          import android.speech.RecognitionListener
+          import android.speech.RecognizerIntent
+          import android.speech.SpeechRecognizer
+          import android.speech.tts.TextToSpeech
+          import android.text.InputType
+          import android.view.Gravity
+          import android.view.View
+          import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+          import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+          import android.view.inputmethod.EditorInfo
+          import android.widget.EditText
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.TextView
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import java.net.HttpURLConnection
+          import java.net.URL
+          import java.util.Locale
+          import kotlin.concurrent.thread
+
+          class MainActivity : Activity(), TextToSpeech.OnInitListener {
+
+              companion object {
+                  const val DEFAULT_MODEL = "openai/gpt-oss-120b"
+                  const val SYSTEM_PROMPT =
+                      "You are Myra, a warm, friendly female AI assistant living inside the user's phone app. " +
+                      "Reply in the same language and script the user writes or speaks in " +
+                      "(Urdu in Urdu script, Hindi in Devanagari, Roman Urdu or Roman Hindi in Roman letters, English in English). " +
+                      "Keep answers short and natural, as if speaking aloud. Avoid markdown, bullet lists and emojis. " +
+                      "In this version you can only chat and talk. You cannot yet see the screen, control the phone, " +
+                      "or browse the internet, so never claim that you did an action, and be honest that you do not know today's news."
+              }
+
+              private lateinit var prefs: SharedPreferences
+              private lateinit var root: LinearLayout
+              private lateinit var chatBox: LinearLayout
+              private lateinit var scroll: ScrollView
+              private lateinit var input: EditText
+              private lateinit var statusView: TextView
+              private lateinit var micBtn: TextView
+              private lateinit var langBtn: TextView
+
+              private var tts: TextToSpeech? = null
+              private var ttsReady = false
+              private var recognizer: SpeechRecognizer? = null
+              private var listening = false
+              private var busy = false
+              private var reqId = 0
+              private var thinkingView: TextView? = null
+              private var langIdx = 0
+              private val history = JSONArray()
+
+              private val langs = arrayOf("ur-PK", "hi-IN", "en-IN")
+              private val langNames = arrayOf("اردو", "हिंदी", "EN")
+
+              @Volatile
+              private var currentConn: HttpURLConnection? = null
+
+              // ---------- helpers ----------
+
+              private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+              private fun roundBg(color: String, radius: Int): GradientDrawable {
+                  val d = GradientDrawable()
+                  d.setColor(Color.parseColor(color))
+                  d.cornerRadius = dp(radius).toFloat()
+                  return d
+              }
+
+              private fun circle(color: String): GradientDrawable {
+                  val d = GradientDrawable()
+                  d.shape = GradientDrawable.OVAL
+                  d.setColor(Color.parseColor(color))
+                  return d
+              }
+
+              private fun pill(label: String, bg: String): TextView {
+                  val t = TextView(this)
+                  t.text = label
+                  t.textSize = 16f
+                  t.setTextColor(Color.WHITE)
+                  t.typeface = Typeface.DEFAULT_BOLD
+                  t.gravity = Gravity.CENTER
+                  t.setPadding(dp(16), dp(10), dp(16), dp(10))
+                  t.background = roundBg(bg, 22)
+                  return t
+              }
+
+              private fun setStatus(s: String) {
+                  statusView.text = s
+              }
+
+              // ---------- lifecycle ----------
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  prefs = getSharedPreferences("myra", Context.MODE_PRIVATE)
+                  langIdx = prefs.getInt("lang", 0).coerceIn(0, langs.size - 1)
+                  window.statusBarColor = Color.parseColor("#2D1B69")
+                  window.navigationBarColor = Color.parseColor("#E91E8C")
+                  tts = TextToSpeech(this, this)
+                  buildUi()
+                  addBubble(
+                      "السلام علیکم! میں مایرا ہوں 💜\nمائیک دبا کر بولیں یا نیچے لکھیں۔ میں ابھی صرف بات چیت کر سکتی ہوں۔",
+                      false
+                  )
+                  if ((prefs.getString("key", "") ?: "").isBlank()) {
+                      root.post { showSettings() }
+                  }
+              }
+
+              override fun onInit(status: Int) {
+                  ttsReady = status == TextToSpeech.SUCCESS
+              }
+
+              override fun onDestroy() {
+                  super.onDestroy()
+                  tts?.stop()
+                  tts?.shutdown()
+                  recognizer?.destroy()
+              }
+
+              // ---------- UI ----------
+
+              private fun buildUi() {
+                  root = LinearLayout(this)
+                  root.orientation = LinearLayout.VERTICAL
+                  root.background = GradientDrawable(
+                      GradientDrawable.Orientation.TOP_BOTTOM,
+                      intArrayOf(Color.parseColor("#2D1B69"), Color.parseColor("#7B2FF7"), Color.parseColor("#E91E8C"))
+                  )
+                  root.setPadding(dp(12), dp(8), dp(12), dp(8))
+
+                  // header
+                  val header = LinearLayout(this)
+                  header.orientation = LinearLayout.HORIZONTAL
+                  header.gravity = Gravity.CENTER_VERTICAL
+                  val title = TextView(this)
+                  title.text = "💜 مایرا  Myra"
+                  title.textSize = 24f
+                  title.setTextColor(Color.WHITE)
+                  title.typeface = Typeface.DEFAULT_BOLD
+                  header.addView(title, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+
+                  langBtn = pill(langNames[langIdx], "#33FFFFFF")
+                  langBtn.setOnClickListener {
+                      langIdx = (langIdx + 1) % langs.size
+                      prefs.edit().putInt("lang", langIdx).apply()
+                      langBtn.text = langNames[langIdx]
+                      setStatus("🎤 بولنے کی زبان: " + langNames[langIdx])
+                  }
+                  val langLp = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT)
+                  langLp.setMargins(0, 0, dp(8), 0)
+                  header.addView(langBtn, langLp)
+
+                  val settingsBtn = pill("⚙", "#33FFFFFF")
+                  settingsBtn.setOnClickListener { showSettings() }
+                  header.addView(settingsBtn, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+                  root.addView(header, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+
+                  // status
+                  statusView = TextView(this)
+                  statusView.textSize = 13f
+                  statusView.setTextColor(Color.parseColor("#E8DAFF"))
+                  statusView.setPadding(dp(4), dp(4), dp(4), dp(4))
+                  root.addView(statusView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+
+                  // chat
+                  scroll = ScrollView(this)
+                  chatBox = LinearLayout(this)
+                  chatBox.orientation = LinearLayout.VERTICAL
+                  scroll.addView(chatBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                  root.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+
+                  // input row
+                  val inputRow = LinearLayout(this)
+                  inputRow.orientation = LinearLayout.HORIZONTAL
+                  inputRow.gravity = Gravity.CENTER_VERTICAL
+                  input = EditText(this)
+                  input.hint = "یہاں لکھیں…"
+                  input.setHintTextColor(Color.parseColor("#9E9E9E"))
+                  input.setTextColor(Color.parseColor("#2D1B69"))
+                  input.textSize = 16f
+                  input.setSingleLine(true)
+                  input.imeOptions = EditorInfo.IME_ACTION_SEND
+                  input.background = roundBg("#FFFFFFFF", 24)
+                  input.setPadding(dp(16), dp(10), dp(16), dp(10))
+                  input.setOnEditorActionListener { _, actionId, _ ->
+                      if (actionId == EditorInfo.IME_ACTION_SEND) {
+                          submitInput()
+                          true
+                      } else {
+                          false
+                      }
+                  }
+                  inputRow.addView(input, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+
+                  val sendBtn = TextView(this)
+                  sendBtn.text = "➤"
+                  sendBtn.textSize = 22f
+                  sendBtn.setTextColor(Color.WHITE)
+                  sendBtn.gravity = Gravity.CENTER
+                  sendBtn.background = circle("#7B2FF7")
+                  sendBtn.setOnClickListener { submitInput() }
+                  val sendLp = LinearLayout.LayoutParams(dp(48), dp(48))
+                  sendLp.setMargins(dp(8), 0, 0, 0)
+                  inputRow.addView(sendBtn, sendLp)
+                  val inLp = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+                  inLp.setMargins(0, dp(6), 0, dp(8))
+                  root.addView(inputRow, inLp)
+
+                  // button row: STOP | MIC | CLEAR
+                  val btnRow = LinearLayout(this)
+                  btnRow.orientation = LinearLayout.HORIZONTAL
+                  btnRow.gravity = Gravity.CENTER_VERTICAL
+
+                  val stopBtn = pill("⏹ STOP", "#D50000")
+                  stopBtn.setOnClickListener { stopAll() }
+                  btnRow.addView(stopBtn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+
+                  micBtn = TextView(this)
+                  micBtn.text = "🎤"
+                  micBtn.textSize = 32f
+                  micBtn.gravity = Gravity.CENTER
+                  micBtn.background = circle("#FF4081")
+                  micBtn.setOnClickListener { toggleMic() }
+                  val micLp = LinearLayout.LayoutParams(dp(78), dp(78))
+                  micLp.setMargins(dp(14), 0, dp(14), 0)
+                  btnRow.addView(micBtn, micLp)
+
+                  val clearBtn = pill("🧹 صاف", "#33FFFFFF")
+                  clearBtn.setOnClickListener { clearChat() }
+                  btnRow.addView(clearBtn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+
+                  root.addView(btnRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                  setContentView(root)
+              }
+
+              private fun addBubble(text: String, user: Boolean): TextView {
+                  val tv = TextView(this)
+                  tv.text = text
+                  tv.textSize = 17f
+                  tv.setPadding(dp(14), dp(10), dp(14), dp(10))
+                  tv.setTextColor(Color.parseColor(if (user) "#2D1B69" else "#3A0A2E"))
+                  tv.background = roundBg(if (user) "#FFFFFFFF" else "#FFFFD6EC", 18)
+                  tv.maxWidth = (resources.displayMetrics.widthPixels * 0.8f).toInt()
+                  tv.setTextIsSelectable(true)
+                  val lp = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT)
+                  lp.setMargins(0, dp(4), 0, dp(4))
+                  lp.gravity = if (user) Gravity.END else Gravity.START
+                  chatBox.addView(tv, lp)
+                  scroll.post { scroll.scrollTo(0, chatBox.bottom) }
+                  return tv
+              }
+
+              private fun updateMic() {
+                  micBtn.background = circle(if (listening) "#00C853" else "#FF4081")
+                  micBtn.text = if (listening) "👂" else "🎤"
+              }
+
+              private fun clearChat() {
+                  stopAll()
+                  chatBox.removeAllViews()
+                  while (history.length() > 0) history.remove(0)
+                  setStatus("")
+              }
+
+              // ---------- settings ----------
+
+              private fun showSettings() {
+                  val box = LinearLayout(this)
+                  box.orientation = LinearLayout.VERTICAL
+                  box.setPadding(dp(20), dp(10), dp(20), 0)
+
+                  val note = TextView(this)
+                  note.text = "Groq کی مفت key (console.groq.com) صرف آپ کے فون میں محفوظ رہتی ہے۔"
+                  note.textSize = 14f
+                  box.addView(note)
+
+                  val keyIn = EditText(this)
+                  keyIn.hint = "Groq API key"
+                  keyIn.setText(prefs.getString("key", ""))
+                  keyIn.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                  keyIn.setSingleLine(true)
+                  box.addView(keyIn)
+
+                  val modelIn = EditText(this)
+                  modelIn.hint = "Model"
+                  modelIn.setText(prefs.getString("model", DEFAULT_MODEL))
+                  modelIn.setSingleLine(true)
+                  box.addView(modelIn)
+
+                  AlertDialog.Builder(this)
+                      .setTitle("⚙ سیٹنگز")
+                      .setView(box)
+                      .setPositiveButton("محفوظ کریں") { _, _ ->
+                          val k = keyIn.text.toString().trim().trim('"', '\'', ' ')
+                          var m = modelIn.text.toString().trim()
+                          if (m.isEmpty()) m = DEFAULT_MODEL
+                          prefs.edit().putString("key", k).putString("model", m).apply()
+                          setStatus(if (k.isEmpty()) "⚠️ key ابھی خالی ہے" else "✅ محفوظ ہو گیا")
+                      }
+                      .setNegativeButton("بند کریں", null)
+                      .show()
+              }
+
+              // ---------- chat ----------
+
+              private fun submitInput() {
+                  val t = input.text.toString()
+                  input.setText("")
+                  send(t)
+              }
+
+              private fun send(text: String) {
+                  val t = text.trim()
+                  if (t.isEmpty()) return
+                  if (busy) {
+                      setStatus("⏳ مایرا ابھی جواب دے رہی ہے")
+                      return
+                  }
+                  val key = prefs.getString("key", "") ?: ""
+                  if (key.isBlank()) {
+                      setStatus("⚠️ پہلے ⚙ میں Groq key ڈالیں")
+                      showSettings()
+                      return
+                  }
+                  val model = prefs.getString("model", DEFAULT_MODEL) ?: DEFAULT_MODEL
+                  tts?.stop()
+                  addBubble(t, true)
+                  history.put(JSONObject().put("role", "user").put("content", t))
+                  val thinking = addBubble("💭 …", false)
+                  thinkingView = thinking
+                  busy = true
+                  reqId++
+                  val myId = reqId
+                  setStatus("💭 مایرا سوچ رہی ہے…")
+
+                  thread {
+                      var reply: String? = null
+                      var err: String? = null
+                      try {
+                          reply = callGroq(key, model)
+                      } catch (e: Exception) {
+                          err = e.message ?: e.javaClass.simpleName
+                      }
+                      runOnUiThread {
+                          if (myId != reqId) return@runOnUiThread
+                          busy = false
+                          thinkingView = null
+                          if (reply != null && reply.isNotBlank()) {
+                              thinking.text = reply
+                              history.put(JSONObject().put("role", "assistant").put("content", reply))
+                              setStatus("")
+                              speak(reply)
+                          } else {
+                              if (history.length() > 0) history.remove(history.length() - 1)
+                              thinking.text = "⚠️ " + (err ?: "خالی جواب آیا، دوبارہ کوشش کریں")
+                              setStatus("")
+                          }
+                          scroll.post { scroll.scrollTo(0, chatBox.bottom) }
+                      }
+                  }
+              }
+
+              private fun callGroq(key: String, model: String): String {
+                  val body = JSONObject()
+                  body.put("model", model)
+                  val msgs = JSONArray()
+                  msgs.put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
+                  val start = maxOf(0, history.length() - 20)
+                  for (i in start until history.length()) msgs.put(history.get(i))
+                  body.put("messages", msgs)
+                  body.put("max_completion_tokens", 2048)
+                  if (model.contains("gpt-oss")) body.put("reasoning_effort", "low")
+
+                  val conn = URL("https://api.groq.com/openai/v1/chat/completions").openConnection() as HttpURLConnection
+                  currentConn = conn
+                  try {
+                      conn.requestMethod = "POST"
+                      conn.connectTimeout = 20000
+                      conn.readTimeout = 60000
+                      conn.doOutput = true
+                      conn.setRequestProperty("Authorization", "Bearer $key")
+                      conn.setRequestProperty("Content-Type", "application/json")
+                      conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                      val code = conn.responseCode
+                      val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                      val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                      val json = try {
+                          JSONObject(text)
+                      } catch (e: Exception) {
+                          throw Exception("سرور سے غلط جواب آیا (HTTP $code)")
+                      }
+                      if (code !in 200..299) {
+                          val em = json.optJSONObject("error")?.optString("message")
+                          throw Exception(if (em.isNullOrBlank()) "HTTP $code" else em)
+                      }
+                      val message = json.getJSONArray("choices").getJSONObject(0).getJSONObject("message")
+                      return if (message.isNull("content")) "" else message.getString("content").trim()
+                  } finally {
+                      currentConn = null
+                      conn.disconnect()
+                  }
+              }
+
+              // ---------- STOP ----------
+
+              private fun stopAll() {
+                  reqId++
+                  tts?.stop()
+                  if (listening) {
+                      recognizer?.cancel()
+                      listening = false
+                      updateMic()
+                  }
+                  if (busy) {
+                      busy = false
+                      if (history.length() > 0) history.remove(history.length() - 1)
+                      thinkingView?.let { chatBox.removeView(it) }
+                      thinkingView = null
+                  }
+                  val c = currentConn
+                  if (c != null) {
+                      thread {
+                          try {
+                              c.disconnect()
+                          } catch (e: Exception) {
+                          }
+                      }
+                  }
+                  setStatus("⏹ روک دیا")
+              }
+
+              // ---------- voice out ----------
+
+              private fun speak(t: String) {
+                  val engine = tts ?: return
+                  if (!ttsReady) return
+                  val clean = t.replace(Regex("[*#_`>~|]"), " ").take(3500)
+                  val candidates: List<Locale> = when {
+                      clean.any { it in '\u0600'..'\u06FF' } -> listOf(Locale("ur", "PK"), Locale("ur", "IN"), Locale("ur"))
+                      clean.any { it in '\u0900'..'\u097F' } -> listOf(Locale("hi", "IN"))
+                      else -> listOf(Locale("en", "IN"), Locale.US)
+                  }
+                  var ok = false
+                  for (l in candidates) {
+                      val r = engine.setLanguage(l)
+                      if (r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED) {
+                          ok = true
+                          break
+                      }
+                  }
+                  if (!ok) {
+                      setStatus("🔇 اس زبان کی آواز فون میں نہیں ہے (Settings میں Text-to-speech دیکھیں)")
+                      return
+                  }
+                  try {
+                      val lang = engine.voice?.locale?.language
+                      val female = engine.voices?.firstOrNull {
+                          it.locale.language == lang && it.name.contains("female", true) && !it.isNetworkConnectionRequired
+                      }
+                      if (female != null) engine.setVoice(female)
+                  } catch (e: Exception) {
+                  }
+                  engine.setPitch(1.15f)
+                  engine.setSpeechRate(1.0f)
+                  engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "myra")
+              }
+
+              // ---------- voice in ----------
+
+              private fun toggleMic() {
+                  if (listening) {
+                      recognizer?.stopListening()
+                      return
+                  }
+                  if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                      requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+                      return
+                  }
+                  startListening()
+              }
+
+              override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+                  super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+                  if (requestCode == 1 && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                      startListening()
+                  } else {
+                      setStatus("🎤 مائیک کی اجازت نہیں ملی")
+                  }
+              }
+
+              private fun startListening() {
+                  if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                      setStatus("🎤 فون میں آواز پہچاننے کی سروس نہیں ملی (Google ایپ چاہیے)")
+                      return
+                  }
+                  tts?.stop()
+                  if (recognizer == null) {
+                      recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+                      recognizer?.setRecognitionListener(listener)
+                  }
+                  val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, langs[langIdx])
+                  i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                  listening = true
+                  updateMic()
+                  setStatus("👂 سن رہی ہوں…")
+                  recognizer?.startListening(i)
+              }
+
+              private val listener = object : RecognitionListener {
+                  override fun onReadyForSpeech(params: Bundle?) {}
+                  override fun onBeginningOfSpeech() {}
+                  override fun onRmsChanged(rmsdB: Float) {}
+                  override fun onBufferReceived(buffer: ByteArray?) {}
+                  override fun onEndOfSpeech() {}
+                  override fun onEvent(eventType: Int, params: Bundle?) {}
+
+                  override fun onError(error: Int) {
+                      listening = false
+                      updateMic()
+                      when (error) {
+                          SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+                              setStatus("کچھ سنائی نہیں دیا، دوبارہ کوشش کریں")
+                          SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                              setStatus("🎤 مائیک کی اجازت دیں")
+                          else -> setStatus("🎤 مائیک ایرر ($error)")
+                      }
+                  }
+
+                  override fun onPartialResults(partialResults: Bundle?) {
+                      val p = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                      if (!p.isNullOrBlank()) setStatus("👂 $p")
+                  }
+
+                  override fun onResults(results: Bundle?) {
+                      listening = false
+                      updateMic()
+                      val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                      if (!text.isNullOrBlank()) {
+                          setStatus("")
+                          send(text)
+                      } else {
+                          setStatus("کچھ سنائی نہیں دیا، دوبارہ کوشش کریں")
+                      }
+                  }
+              }
+          }
+          MYRA_EOF
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Build APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Rename APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk Myra.apk
+      - name: Publish APK as release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: Myra v${{ github.run_number }}
+          files: Myra.apk
