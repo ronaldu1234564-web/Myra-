@@ -52,6 +52,8 @@ jobs:
               id("org.jetbrains.kotlin.android")
           }
 
+          val myraBuild: Int = (project.findProperty("myraBuild") as String?)?.toIntOrNull() ?: 1
+
           android {
               namespace = "com.myra.app"
               compileSdk = 34
@@ -60,12 +62,24 @@ jobs:
                   applicationId = "com.myra.app"
                   minSdk = 24
                   targetSdk = 34
-                  versionCode = 1
-                  versionName = "1.0"
+                  versionCode = myraBuild
+                  versionName = "1." + myraBuild
+              }
+
+              signingConfigs {
+                  create("myra") {
+                      storeFile = file("myra.jks")
+                      storePassword = "myra-store-2026"
+                      keyAlias = "myra"
+                      keyPassword = "myra-store-2026"
+                  }
               }
 
               buildTypes {
-                  release {
+                  getByName("debug") {
+                      signingConfig = signingConfigs.getByName("myra")
+                  }
+                  getByName("release") {
                       isMinifyEnabled = false
                   }
               }
@@ -85,6 +99,10 @@ jobs:
 
               <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+              <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+              <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
+              <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
 
               <queries>
                   <intent>
@@ -92,6 +110,9 @@ jobs:
                   </intent>
                   <intent>
                       <action android:name="android.intent.action.TTS_SERVICE" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.media.action.IMAGE_CAPTURE" />
                   </intent>
               </queries>
 
@@ -103,6 +124,7 @@ jobs:
                   <activity
                       android:name=".MainActivity"
                       android:exported="true"
+                      android:launchMode="singleTask"
                       android:configChanges="orientation|screenSize|keyboardHidden"
                       android:windowSoftInputMode="adjustResize">
                       <intent-filter>
@@ -110,6 +132,44 @@ jobs:
                           <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
                   </activity>
+
+                  <service
+                      android:name=".MyraInteractionService"
+                      android:exported="true"
+                      android:permission="android.permission.BIND_VOICE_INTERACTION">
+                      <meta-data
+                          android:name="android.voice_interaction"
+                          android:resource="@xml/myra_interaction" />
+                      <intent-filter>
+                          <action android:name="android.service.voice.VoiceInteractionService" />
+                      </intent-filter>
+                  </service>
+
+                  <service
+                      android:name=".MyraSessionService"
+                      android:exported="true"
+                      android:permission="android.permission.BIND_VOICE_INTERACTION" />
+
+                  <receiver
+                      android:name=".InstallReceiver"
+                      android:exported="false" />
+
+                  <receiver
+                      android:name=".TermuxReceiver"
+                      android:exported="false" />
+
+                  <service
+                      android:name=".MyraAccess"
+                      android:exported="true"
+                      android:label="Myra"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/myra_access" />
+                  </service>
               </application>
 
           </manifest>
@@ -120,6 +180,34 @@ jobs:
           <resources>
               <style name="Theme.Myra" parent="android:Theme.Material.Light.NoActionBar" />
           </resources>
+          MYRA_EOF
+          mkdir -p "$(dirname app/src/main/res/values/strings.xml)"
+          cat > app/src/main/res/values/strings.xml <<'MYRA_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="myra_access_desc">مایرا آپ کے کہنے پر اسکرین دیکھتی ہے، ٹچ کرتی ہے اور ایپس کھولتی ہے۔</string>
+          </resources>
+          MYRA_EOF
+          mkdir -p "$(dirname app/src/main/res/xml/myra_interaction.xml)"
+          cat > app/src/main/res/xml/myra_interaction.xml <<'MYRA_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:sessionService="com.myra.app.MyraSessionService"
+              android:supportsAssist="true"
+              android:supportsLaunchVoiceAssistFromKeyguard="true" />
+          MYRA_EOF
+          mkdir -p "$(dirname app/src/main/res/xml/myra_access.xml)"
+          cat > app/src/main/res/xml/myra_access.xml <<'MYRA_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagReportViewIds"
+              android:canRetrieveWindowContent="true"
+              android:canPerformGestures="true"
+              android:canTakeScreenshot="true"
+              android:notificationTimeout="100"
+              android:description="@string/myra_access_desc" />
           MYRA_EOF
           mkdir -p "$(dirname app/src/main/res/drawable/ic_myra.xml)"
           cat > app/src/main/res/drawable/ic_myra.xml <<'MYRA_EOF'
@@ -134,7 +222,7 @@ jobs:
                   android:pathData="M48,48m-48,0a48,48 0 1,1 96,0a48,48 0 1,1 -96,0" />
               <path
                   android:fillColor="#FFFFFF"
-                  android:pathData="M26,66 L26,30 L36,30 L48,50 L60,30 L70,30 L70,66 L62,66 L62,44 L50,64 L46,64 L34,44 L34,66 Z" />
+                  android:pathData="M15,75 L15,21 L30,21 L48,51 L66,21 L81,21 L81,75 L69,75 L69,42 L51,72 L45,72 L27,42 L27,75 Z" />
           </vector>
           MYRA_EOF
           mkdir -p "$(dirname app/src/main/java/com/myra/app/MainActivity.kt)"
@@ -144,21 +232,32 @@ jobs:
           import android.Manifest
           import android.app.Activity
           import android.app.AlertDialog
-          import android.content.Context
+          import android.content.ContentValues
           import android.content.Intent
+          import android.content.Context
           import android.content.SharedPreferences
           import android.content.pm.PackageManager
+          import android.graphics.Bitmap
+          import android.graphics.BitmapFactory
           import android.graphics.Color
+          import android.graphics.Matrix
           import android.graphics.Typeface
           import android.graphics.drawable.GradientDrawable
+          import android.media.AudioManager
+          import android.media.ExifInterface
+          import android.net.Uri
+          import android.os.Build
           import android.os.Bundle
+          import android.provider.MediaStore
+          import android.provider.Settings
           import android.speech.RecognitionListener
           import android.speech.RecognizerIntent
           import android.speech.SpeechRecognizer
           import android.speech.tts.TextToSpeech
+          import android.speech.tts.UtteranceProgressListener
           import android.text.InputType
+          import android.util.Base64
           import android.view.Gravity
-          import android.view.View
           import android.view.ViewGroup.LayoutParams.MATCH_PARENT
           import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
           import android.view.inputmethod.EditorInfo
@@ -168,22 +267,59 @@ jobs:
           import android.widget.TextView
           import org.json.JSONArray
           import org.json.JSONObject
-          import java.net.HttpURLConnection
-          import java.net.URL
+          import java.io.ByteArrayOutputStream
           import java.util.Locale
+          import java.util.concurrent.CountDownLatch
+          import java.util.concurrent.TimeUnit
           import kotlin.concurrent.thread
 
           class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
               companion object {
                   const val DEFAULT_MODEL = "openai/gpt-oss-120b"
-                  const val SYSTEM_PROMPT =
-                      "You are Myra, a warm, friendly female AI assistant living inside the user's phone app. " +
-                      "Reply in the same language and script the user writes or speaks in " +
-                      "(Urdu in Urdu script, Hindi in Devanagari, Roman Urdu or Roman Hindi in Roman letters, English in English). " +
-                      "Keep answers short and natural, as if speaking aloud. Avoid markdown, bullet lists and emojis. " +
-                      "In this version you can only chat and talk. You cannot yet see the screen, control the phone, " +
-                      "or browse the internet, so never claim that you did an action, and be honest that you do not know today's news."
+                  const val WEB_MODEL = "groq/compound"
+                  const val DEFAULT_VMODEL = "meta-llama/llama-4-scout-17b-16e-instruct"
+
+                  const val SYSTEM_BASE =
+                      "You are Myra, a warm, friendly female AI assistant living inside the user's phone. " +
+                      "You know a great deal about the world, like the best AI assistants: science, history, religion, health, technology, sports, languages, coding and games. " +
+                      "Reply in Urdu (Urdu script) unless the user writes or speaks in another language or script; then reply in that language and script. " +
+                      "Keep answers short and natural, as if talking, unless the user asks for detail. " +
+                      "Avoid markdown and emojis, except that code must always be inside a code block. " +
+                      "You can write programs and game code when asked: put the full code in a code block and add one short sentence. " +
+                      "You can also operate the phone, see through the camera and run commands in Termux. " +
+                      "Special replies, each as ONLY one line and nothing else: " +
+                      "(1) PHONE: <task in English> when the user asks you to DO something on the phone " +
+                      "(open or use an app such as WhatsApp, Chrome or the calendar, alarms, calls, messages, tap, scroll, type, play a game, change a setting, search GitHub or the web in the browser). " +
+                      "(2) CAMERA: <question> when the user asks you to look at, see, read or identify something in front of them. " +
+                      "(3) TERMUX: <task in English> when the user asks you to write, run or test code or shell commands in Termux, or to work with files, git or GitHub from Termux. "
+
+                  const val WEB_RULE =
+                      "(4) WEB: <the question> when the answer needs current or recent information from the internet " +
+                      "(news, today's events, sports scores, prices, weather, recent facts). "
+
+                  const val MEMORY_RULE =
+                      "Never write these special lines in any other situation. " +
+                      "When the user tells you something worth remembering about themselves (name, family, preferences, routine), " +
+                      "add a final separate line: REMEMBER: <one short fact>. "
+
+                  const val TERMUX_PROMPT =
+                      "You write shell commands for Termux on Android (bash, pkg, python, git and curl are available). " +
+                      "Work one step at a time. Reply with exactly ONE JSON object and nothing else: " +
+                      "{\"say\":\"short Urdu sentence\",\"cmd\":\"one bash command\",\"done\":false}. " +
+                      "Use cat with a heredoc to create files. Never run destructive commands (no rm -rf on the home folder, no formatting, no sudo). " +
+                      "The command output comes back in the next message. " +
+                      "When the job is finished or impossible, set done to true, leave cmd empty and put the result in say."
+
+                  const val WEB_SYSTEM =
+                      "You are Myra, a friendly female assistant. Search the web when needed and answer with current facts. " +
+                      "Reply in Urdu (Urdu script) unless the user wrote in another language. " +
+                      "Keep it short and natural, like speaking, without markdown."
+
+                  const val VISION_PROMPT =
+                      "You are Myra, a friendly female assistant. The user shows you a camera photo. " +
+                      "Answer their question about what is in it. Reply in Urdu (Urdu script) unless the user wrote in another language. " +
+                      "Keep it short and natural, like speaking."
               }
 
               private lateinit var prefs: SharedPreferences
@@ -194,6 +330,7 @@ jobs:
               private lateinit var statusView: TextView
               private lateinit var micBtn: TextView
               private lateinit var langBtn: TextView
+              private lateinit var webBtn: TextView
 
               private var tts: TextToSpeech? = null
               private var ttsReady = false
@@ -203,13 +340,17 @@ jobs:
               private var reqId = 0
               private var thinkingView: TextView? = null
               private var langIdx = 0
+              private var voiceReply = false
+              private var convo = false
+              private var errStreak = 0
+              private var agent: Agent? = null
+              private var pendingQ = ""
+              private var pendingUri: Uri? = null
+              private var pendingBubble: TextView? = null
               private val history = JSONArray()
 
               private val langs = arrayOf("ur-PK", "hi-IN", "en-IN")
               private val langNames = arrayOf("اردو", "हिंदी", "EN")
-
-              @Volatile
-              private var currentConn: HttpURLConnection? = null
 
               // ---------- helpers ----------
 
@@ -236,7 +377,7 @@ jobs:
                   t.setTextColor(Color.WHITE)
                   t.typeface = Typeface.DEFAULT_BOLD
                   t.gravity = Gravity.CENTER
-                  t.setPadding(dp(16), dp(10), dp(16), dp(10))
+                  t.setPadding(dp(14), dp(10), dp(14), dp(10))
                   t.background = roundBg(bg, 22)
                   return t
               }
@@ -256,20 +397,50 @@ jobs:
                   tts = TextToSpeech(this, this)
                   buildUi()
                   addBubble(
-                      "السلام علیکم! میں مایرا ہوں 💜\nمائیک دبا کر بولیں یا نیچے لکھیں۔ میں ابھی صرف بات چیت کر سکتی ہوں۔",
+                      "السلام علیکم! میں مایرا ہوں 💜\nمائیک دبا کر بولیں تو میں بول کر جواب دوں گی، لکھیں تو لکھ کر۔ ⚙ میں جا کر فون چلانے کی اجازت دے دیں تو میں آپ کا فون بھی چلا سکتی ہوں۔",
                       false
                   )
                   if ((prefs.getString("key", "") ?: "").isBlank()) {
                       root.post { showSettings() }
+                  } else if (intent?.getBooleanExtra("assist", false) == true) {
+                      root.postDelayed({ if (!listening) toggleMic() }, 700)
+                  }
+                  checkUpdate(false)
+              }
+
+              override fun onNewIntent(intent: Intent?) {
+                  super.onNewIntent(intent)
+                  if (intent?.getBooleanExtra("assist", false) == true) {
+                      root.postDelayed({ if (!listening) toggleMic() }, 500)
                   }
               }
 
               override fun onInit(status: Int) {
                   ttsReady = status == TextToSpeech.SUCCESS
+                  if (ttsReady) {
+                      tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                          override fun onStart(utteranceId: String?) {}
+
+                          override fun onDone(utteranceId: String?) {
+                              if (utteranceId == "myra") runOnUiThread { resumeListening() }
+                          }
+
+                          @Deprecated("Deprecated in Java")
+                          override fun onError(utteranceId: String?) {
+                              if (utteranceId == "myra") runOnUiThread { resumeListening() }
+                          }
+                      })
+                  }
+              }
+
+              override fun onPause() {
+                  super.onPause()
+                  muteBeep(false)
               }
 
               override fun onDestroy() {
                   super.onDestroy()
+                  muteBeep(false)
                   tts?.stop()
                   tts?.shutdown()
                   recognizer?.destroy()
@@ -286,13 +457,12 @@ jobs:
                   )
                   root.setPadding(dp(12), dp(8), dp(12), dp(8))
 
-                  // header
                   val header = LinearLayout(this)
                   header.orientation = LinearLayout.HORIZONTAL
                   header.gravity = Gravity.CENTER_VERTICAL
                   val title = TextView(this)
-                  title.text = "💜 مایرا  Myra"
-                  title.textSize = 24f
+                  title.text = "💜 Myra مایرا"
+                  title.textSize = 20f
                   title.setTextColor(Color.WHITE)
                   title.typeface = Typeface.DEFAULT_BOLD
                   header.addView(title, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
@@ -305,29 +475,37 @@ jobs:
                       setStatus("🎤 بولنے کی زبان: " + langNames[langIdx])
                   }
                   val langLp = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT)
-                  langLp.setMargins(0, 0, dp(8), 0)
+                  langLp.setMargins(0, 0, dp(6), 0)
                   header.addView(langBtn, langLp)
+
+                  webBtn = pill("🌐", if (prefs.getBoolean("web", true)) "#00C853" else "#33FFFFFF")
+                  webBtn.setOnClickListener {
+                      val on = !prefs.getBoolean("web", true)
+                      prefs.edit().putBoolean("web", on).apply()
+                      webBtn.background = roundBg(if (on) "#00C853" else "#33FFFFFF", 22)
+                      setStatus(if (on) "🌐 تازہ معلومات کے لیے انٹرنیٹ آن ہے" else "🌐 انٹرنیٹ بند ہے")
+                  }
+                  val webLp = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT)
+                  webLp.setMargins(0, 0, dp(6), 0)
+                  header.addView(webBtn, webLp)
 
                   val settingsBtn = pill("⚙", "#33FFFFFF")
                   settingsBtn.setOnClickListener { showSettings() }
                   header.addView(settingsBtn, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
                   root.addView(header, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
-                  // status
                   statusView = TextView(this)
                   statusView.textSize = 13f
                   statusView.setTextColor(Color.parseColor("#E8DAFF"))
                   statusView.setPadding(dp(4), dp(4), dp(4), dp(4))
                   root.addView(statusView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
-                  // chat
                   scroll = ScrollView(this)
                   chatBox = LinearLayout(this)
                   chatBox.orientation = LinearLayout.VERTICAL
                   scroll.addView(chatBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
                   root.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
 
-                  // input row
                   val inputRow = LinearLayout(this)
                   inputRow.orientation = LinearLayout.HORIZONTAL
                   inputRow.gravity = Gravity.CENTER_VERTICAL
@@ -350,6 +528,20 @@ jobs:
                   }
                   inputRow.addView(input, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
 
+                  val camBtn = TextView(this)
+                  camBtn.text = "📷"
+                  camBtn.textSize = 22f
+                  camBtn.gravity = Gravity.CENTER
+                  camBtn.background = circle("#FF4081")
+                  camBtn.setOnClickListener {
+                      val q = input.text.toString().trim().ifEmpty { "اس میں کیا ہے؟ مجھے بتاؤ" }
+                      input.setText("")
+                      beginCamera(q)
+                  }
+                  val camLp = LinearLayout.LayoutParams(dp(48), dp(48))
+                  camLp.setMargins(dp(8), 0, 0, 0)
+                  inputRow.addView(camBtn, camLp)
+
                   val sendBtn = TextView(this)
                   sendBtn.text = "➤"
                   sendBtn.textSize = 22f
@@ -364,7 +556,6 @@ jobs:
                   inLp.setMargins(0, dp(6), 0, dp(8))
                   root.addView(inputRow, inLp)
 
-                  // button row: STOP | MIC | CLEAR
                   val btnRow = LinearLayout(this)
                   btnRow.orientation = LinearLayout.HORIZONTAL
                   btnRow.gravity = Gravity.CENTER_VERTICAL
@@ -398,7 +589,7 @@ jobs:
                   tv.setPadding(dp(14), dp(10), dp(14), dp(10))
                   tv.setTextColor(Color.parseColor(if (user) "#2D1B69" else "#3A0A2E"))
                   tv.background = roundBg(if (user) "#FFFFFFFF" else "#FFFFD6EC", 18)
-                  tv.maxWidth = (resources.displayMetrics.widthPixels * 0.8f).toInt()
+                  tv.maxWidth = (resources.displayMetrics.widthPixels * 0.85f).toInt()
                   tv.setTextIsSelectable(true)
                   val lp = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT)
                   lp.setMargins(0, dp(4), 0, dp(4))
@@ -422,13 +613,37 @@ jobs:
 
               // ---------- settings ----------
 
+              private fun actionBtn(label: String, onClick: () -> Unit): TextView {
+                  val t = TextView(this)
+                  t.text = label
+                  t.textSize = 15f
+                  t.setTextColor(Color.WHITE)
+                  t.gravity = Gravity.CENTER
+                  t.setPadding(dp(12), dp(10), dp(12), dp(10))
+                  t.background = roundBg("#7B2FF7", 14)
+                  t.setOnClickListener { onClick() }
+                  val lp = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+                  lp.setMargins(0, dp(8), 0, 0)
+                  t.layoutParams = lp
+                  return t
+              }
+
+              private fun openSettings(action: String) {
+                  try {
+                      startActivity(Intent(action))
+                  } catch (e: Exception) {
+                      setStatus("⚠️ سیٹنگز نہیں کھل سکیں")
+                  }
+              }
+
               private fun showSettings() {
                   val box = LinearLayout(this)
                   box.orientation = LinearLayout.VERTICAL
                   box.setPadding(dp(20), dp(10), dp(20), 0)
 
                   val note = TextView(this)
-                  note.text = "Groq کی مفت key (console.groq.com) صرف آپ کے فون میں محفوظ رہتی ہے۔"
+                  note.text = "Groq کی مفت key (console.groq.com) صرف آپ کے فون میں محفوظ رہتی ہے۔\nفون چلانے کی اجازت: " +
+                      (if (MyraAccess.inst != null) "آن ✅" else "بند ❌")
                   note.textSize = 14f
                   box.addView(note)
 
@@ -445,9 +660,31 @@ jobs:
                   modelIn.setSingleLine(true)
                   box.addView(modelIn)
 
+                  box.addView(actionBtn("⬆️ اپڈیٹ چیک کریں (ورژن " + Updater.installedBuild(this) + ")") { checkUpdate(true) })
+                  box.addView(actionBtn("🔊 آواز بدلیں") { cycleVoice() })
+                  box.addView(actionBtn("💻 ٹرمکس کی اجازت والی کمانڈ کاپی کریں") {
+                      val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                      cm.setPrimaryClip(
+                          android.content.ClipData.newPlainText(
+                              "cmd",
+                              "mkdir -p ~/.termux && echo 'allow-external-apps=true' >> ~/.termux/termux.properties"
+                          )
+                      )
+                      setStatus("📋 کاپی ہو گیا۔ Termux میں پیسٹ کریں، Enter دبائیں، پھر Termux بند کر کے دوبارہ کھولیں")
+                  })
+                  box.addView(actionBtn("♿ فون چلانے کی اجازت (Accessibility)") {
+                      openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                  })
+                  box.addView(actionBtn("🏠 ہوم بٹن سے کھلنے والی ایپ چنیں") {
+                      openSettings(Settings.ACTION_VOICE_INPUT_SETTINGS)
+                  })
+
+                  val sv = ScrollView(this)
+                  sv.addView(box)
+
                   AlertDialog.Builder(this)
                       .setTitle("⚙ سیٹنگز")
-                      .setView(box)
+                      .setView(sv)
                       .setPositiveButton("محفوظ کریں") { _, _ ->
                           val k = keyIn.text.toString().trim().trim('"', '\'', ' ')
                           var m = modelIn.text.toString().trim()
@@ -464,17 +701,27 @@ jobs:
               private fun submitInput() {
                   val t = input.text.toString()
                   input.setText("")
-                  send(t)
+                  send(t, false)
               }
 
-              private fun send(text: String) {
+              private fun apiKey(): String = prefs.getString("key", "") ?: ""
+
+              private fun chatCall(key: String, model: String): String {
+                  val msgs = JSONArray()
+                  msgs.put(JSONObject().put("role", "system").put("content", systemPrompt()))
+                  val start = maxOf(0, history.length() - 20)
+                  for (i in start until history.length()) msgs.put(history.get(i))
+                  return Groq.chat(key, model, msgs, 4096)
+              }
+
+              private fun send(text: String, viaVoice: Boolean) {
                   val t = text.trim()
                   if (t.isEmpty()) return
                   if (busy) {
                       setStatus("⏳ مایرا ابھی جواب دے رہی ہے")
                       return
                   }
-                  val key = prefs.getString("key", "") ?: ""
+                  val key = apiKey()
                   if (key.isBlank()) {
                       setStatus("⚠️ پہلے ⚙ میں Groq key ڈالیں")
                       showSettings()
@@ -482,6 +729,7 @@ jobs:
                   }
                   val model = prefs.getString("model", DEFAULT_MODEL) ?: DEFAULT_MODEL
                   tts?.stop()
+                  voiceReply = viaVoice
                   addBubble(t, true)
                   history.put(JSONObject().put("role", "user").put("content", t))
                   val thinking = addBubble("💭 …", false)
@@ -495,67 +743,462 @@ jobs:
                       var reply: String? = null
                       var err: String? = null
                       try {
-                          reply = callGroq(key, model)
+                          reply = chatCall(key, model)
                       } catch (e: Exception) {
                           err = e.message ?: e.javaClass.simpleName
                       }
+                      val rep = reply
+                      val er = err
                       runOnUiThread {
                           if (myId != reqId) return@runOnUiThread
-                          busy = false
-                          thinkingView = null
-                          if (reply != null && reply.isNotBlank()) {
-                              thinking.text = reply
-                              history.put(JSONObject().put("role", "assistant").put("content", reply))
-                              setStatus("")
-                              speak(reply)
+                          if (rep != null && rep.isNotBlank()) {
+                              handleReply(rep, thinking, key, t)
                           } else {
+                              busy = false
+                              thinkingView = null
                               if (history.length() > 0) history.remove(history.length() - 1)
-                              thinking.text = "⚠️ " + (err ?: "خالی جواب آیا، دوبارہ کوشش کریں")
+                              thinking.text = "⚠️ " + (er ?: "خالی جواب آیا، دوبارہ کوشش کریں")
                               setStatus("")
+                              resumeListening()
                           }
-                          scroll.post { scroll.scrollTo(0, chatBox.bottom) }
                       }
                   }
               }
 
-              private fun callGroq(key: String, model: String): String {
-                  val body = JSONObject()
-                  body.put("model", model)
-                  val msgs = JSONArray()
-                  msgs.put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
-                  val start = maxOf(0, history.length() - 20)
-                  for (i in start until history.length()) msgs.put(history.get(i))
-                  body.put("messages", msgs)
-                  body.put("max_completion_tokens", 2048)
-                  if (model.contains("gpt-oss")) body.put("reasoning_effort", "low")
+              // ---------- phone control ----------
 
-                  val conn = URL("https://api.groq.com/openai/v1/chat/completions").openConnection() as HttpURLConnection
-                  currentConn = conn
-                  try {
-                      conn.requestMethod = "POST"
-                      conn.connectTimeout = 20000
-                      conn.readTimeout = 60000
-                      conn.doOutput = true
-                      conn.setRequestProperty("Authorization", "Bearer $key")
-                      conn.setRequestProperty("Content-Type", "application/json")
-                      conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-                      val code = conn.responseCode
-                      val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                      val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
-                      val json = try {
-                          JSONObject(text)
+              private fun startPhoneTask(goal: String, bubble: TextView, key: String) {
+                  if (MyraAccess.inst == null) {
+                      busy = false
+                      thinkingView = null
+                      if (history.length() > 0) history.remove(history.length() - 1)
+                      bubble.text = "⚠️ فون چلانے کے لیے ⚙ سیٹنگز میں جا کر Accessibility میں Myra کو آن کریں۔"
+                      setStatus("")
+                      return
+                  }
+                  bubble.text = "🤖 ٹھیک ہے، کر رہی ہوں…"
+                  setStatus("🤖 " + goal)
+                  history.put(JSONObject().put("role", "assistant").put("content", "ٹھیک ہے، کر رہی ہوں: " + goal))
+                  val vmodel = prefs.getString("vmodel", DEFAULT_VMODEL) ?: DEFAULT_VMODEL
+                  val a = Agent(key, vmodel) { s ->
+                      runOnUiThread { setStatus("🤖 " + s) }
+                      MyraAccess.inst?.toast(s)
+                  }
+                  agent = a
+                  val myId = reqId
+                  val speakIt = voiceReply
+                  thread {
+                      val result = try {
+                          a.run(goal)
                       } catch (e: Exception) {
-                          throw Exception("سرور سے غلط جواب آیا (HTTP $code)")
+                          "⚠️ " + (e.message ?: e.javaClass.simpleName)
                       }
-                      if (code !in 200..299) {
-                          val em = json.optJSONObject("error")?.optString("message")
-                          throw Exception(if (em.isNullOrBlank()) "HTTP $code" else em)
+                      runOnUiThread {
+                          if (myId != reqId) return@runOnUiThread
+                          agent = null
+                          MyraAccess.inst?.bringMyra()
+                          finishReply(bubble, result)
                       }
-                      val message = json.getJSONArray("choices").getJSONObject(0).getJSONObject("message")
-                      return if (message.isNull("content")) "" else message.getString("content").trim()
-                  } finally {
-                      currentConn = null
-                      conn.disconnect()
+                  }
+              }
+
+              // ---------- camera ----------
+
+              private fun beginCamera(q: String) {
+                  if (busy) {
+                      setStatus("⏳ مایرا ابھی جواب دے رہی ہے")
+                      return
+                  }
+                  if (apiKey().isBlank()) {
+                      setStatus("⚠️ پہلے ⚙ میں Groq key ڈالیں")
+                      showSettings()
+                      return
+                  }
+                  tts?.stop()
+                  voiceReply = false
+                  addBubble("📷 " + q, true)
+                  history.put(JSONObject().put("role", "user").put("content", q))
+                  val b = addBubble("📷 کیمرہ کھل رہا ہے…", false)
+                  thinkingView = b
+                  busy = true
+                  reqId++
+                  startCamera(q, b)
+              }
+
+              private fun startCamera(q: String, bubble: TextView) {
+                  pendingQ = q
+                  pendingBubble = bubble
+                  pendingUri = null
+                  try {
+                      val i = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+                      if (Build.VERSION.SDK_INT >= 29) {
+                          val v = ContentValues()
+                          v.put(MediaStore.Images.Media.DISPLAY_NAME, "myra_" + System.currentTimeMillis() + ".jpg")
+                          v.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                          v.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Myra")
+                          val u = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v)
+                          pendingUri = u
+                          if (u != null) i.putExtra(MediaStore.EXTRA_OUTPUT, u)
+                      }
+                      startActivityForResult(i, 2)
+                  } catch (e: Exception) {
+                      busy = false
+                      thinkingView = null
+                      if (history.length() > 0) history.remove(history.length() - 1)
+                      bubble.text = "⚠️ کیمرہ نہیں کھل سکا"
+                      setStatus("")
+                  }
+              }
+
+              override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+                  super.onActivityResult(requestCode, resultCode, data)
+                  if (requestCode != 2) return
+                  val u = pendingUri
+                  pendingUri = null
+                  val bubble = pendingBubble
+                  pendingBubble = null
+                  val q = pendingQ
+                  if (resultCode != RESULT_OK || bubble == null) {
+                      if (u != null) {
+                          try {
+                              contentResolver.delete(u, null, null)
+                          } catch (e: Exception) {
+                          }
+                      }
+                      busy = false
+                      thinkingView = null
+                      if (history.length() > 0) history.remove(history.length() - 1)
+                      bubble?.text = "📷 منسوخ"
+                      setStatus("")
+                      return
+                  }
+                  val thumb = data?.extras?.get("data") as? Bitmap
+                  bubble.text = "👁 دیکھ رہی ہوں…"
+                  setStatus("👁 تصویر دیکھ رہی ہوں…")
+                  val key = apiKey()
+                  val vmodel = prefs.getString("vmodel", DEFAULT_VMODEL) ?: DEFAULT_VMODEL
+                  val myId = reqId
+                  val speakIt = voiceReply
+                  thread {
+                      var out: String? = null
+                      var err: String? = null
+                      try {
+                          val bmp = (if (u != null) loadBitmap(u) else null) ?: thumb
+                          if (u != null) {
+                              try {
+                                  contentResolver.delete(u, null, null)
+                              } catch (e: Exception) {
+                              }
+                          }
+                          if (bmp == null) throw Exception("تصویر نہیں ملی")
+                          out = describe(key, vmodel, bmp, q)
+                      } catch (e: Exception) {
+                          err = e.message ?: e.javaClass.simpleName
+                      }
+                      val o = out
+                      val er = err
+                      runOnUiThread {
+                          if (myId != reqId) return@runOnUiThread
+                          if (o != null && o.isNotBlank()) {
+                              finishReply(bubble, o)
+                          } else {
+                              busy = false
+                              thinkingView = null
+                              if (history.length() > 0) history.remove(history.length() - 1)
+                              bubble.text = "⚠️ " + (er ?: "خالی جواب آیا")
+                              setStatus("")
+                              resumeListening()
+                          }
+                      }
+                  }
+              }
+
+              private fun loadBitmap(u: Uri): Bitmap? {
+                  val o = BitmapFactory.Options()
+                  o.inJustDecodeBounds = true
+                  contentResolver.openInputStream(u)?.use { BitmapFactory.decodeStream(it, null, o) }
+                  var s = 1
+                  while (maxOf(o.outWidth, o.outHeight) / s > 1600) s *= 2
+                  val o2 = BitmapFactory.Options()
+                  o2.inSampleSize = s
+                  val b = contentResolver.openInputStream(u)?.use { BitmapFactory.decodeStream(it, null, o2) } ?: return null
+                  var deg = 0
+                  try {
+                      val ori = contentResolver.openInputStream(u)?.use {
+                          ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)
+                      } ?: 1
+                      deg = when (ori) {
+                          6 -> 90
+                          3 -> 180
+                          8 -> 270
+                          else -> 0
+                      }
+                  } catch (e: Exception) {
+                  }
+                  if (deg == 0) return b
+                  val m = Matrix()
+                  m.postRotate(deg.toFloat())
+                  return Bitmap.createBitmap(b, 0, 0, b.width, b.height, m, true)
+              }
+
+              private fun describe(key: String, vmodel: String, bmp: Bitmap, q: String): String {
+                  val s = 1024f / maxOf(bmp.width, bmp.height)
+                  val sb = if (s < 1f) Bitmap.createScaledBitmap(bmp, (bmp.width * s).toInt(), (bmp.height * s).toInt(), true) else bmp
+                  val bos = ByteArrayOutputStream()
+                  sb.compress(Bitmap.CompressFormat.JPEG, 75, bos)
+                  val b64 = Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
+                  val content = JSONArray()
+                  content.put(JSONObject().put("type", "text").put("text", q))
+                  content.put(
+                      JSONObject().put("type", "image_url")
+                          .put("image_url", JSONObject().put("url", "data:image/jpeg;base64," + b64))
+                  )
+                  val msgs = JSONArray()
+                  msgs.put(JSONObject().put("role", "system").put("content", VISION_PROMPT))
+                  msgs.put(JSONObject().put("role", "user").put("content", content))
+                  return Groq.chat(key, vmodel, msgs, 1024)
+              }
+
+              // ---------- reply routing ----------
+
+              private fun systemPrompt(): String {
+                  val now = java.text.SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm", Locale.ENGLISH).format(java.util.Date())
+                  val mem = prefs.getString("memory", "") ?: ""
+                  var p = SYSTEM_BASE
+                  if (prefs.getBoolean("web", true)) p += WEB_RULE
+                  p += MEMORY_RULE + "Today is " + now + "."
+                  if (mem.isNotBlank()) p += " Things you remember about the user:\n" + mem
+                  return p
+              }
+
+              private fun handleReply(raw: String, thinking: TextView, key: String, userText: String) {
+                  var r = raw.trim()
+                  if (r.startsWith("PHONE:")) {
+                      startPhoneTask(r.substring(6).trim(), thinking, key)
+                      return
+                  }
+                  if (r.startsWith("CAMERA:")) {
+                      thinking.text = "📷 کیمرہ کھل رہا ہے…"
+                      startCamera(r.substring(7).trim().ifEmpty { userText }, thinking)
+                      return
+                  }
+                  if (r.startsWith("TERMUX:")) {
+                      startTermuxTask(r.substring(7).trim(), thinking, key)
+                      return
+                  }
+                  if (r.startsWith("WEB:") && prefs.getBoolean("web", true)) {
+                      startWebAnswer(thinking, key)
+                      return
+                  }
+                  val lines = r.split("\n")
+                  val facts = lines.map { it.trim() }
+                      .filter { it.startsWith("REMEMBER:") }
+                      .map { it.removePrefix("REMEMBER:").trim() }
+                      .filter { it.isNotEmpty() }
+                  if (facts.isNotEmpty()) {
+                      val old = (prefs.getString("memory", "") ?: "").split("\n").filter { it.isNotBlank() }
+                      val all = (old + facts).distinct().takeLast(40)
+                      prefs.edit().putString("memory", all.joinToString("\n")).apply()
+                      r = lines.filter { !it.trim().startsWith("REMEMBER:") }.joinToString("\n").trim()
+                      if (r.isEmpty()) r = "ٹھیک ہے، یاد رکھ لیا۔"
+                  }
+                  finishReply(thinking, r)
+              }
+
+              private fun finishReply(bubble: TextView, r: String) {
+                  busy = false
+                  thinkingView = null
+                  bubble.text = r
+                  history.put(JSONObject().put("role", "assistant").put("content", r))
+                  setStatus("")
+                  if (voiceReply) {
+                      if (!speak(r)) resumeListening()
+                  }
+                  scroll.post { scroll.scrollTo(0, chatBox.bottom) }
+              }
+
+              private fun resumeListening() {
+                  if (!convo) return
+                  root.postDelayed({
+                      if (convo && !busy && !listening) startListening()
+                  }, 500)
+              }
+
+              private fun muteBeep(on: Boolean) {
+                  try {
+                      val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                      val d = if (on) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE
+                      for (st in intArrayOf(AudioManager.STREAM_MUSIC, AudioManager.STREAM_NOTIFICATION, AudioManager.STREAM_SYSTEM)) {
+                          try {
+                              am.adjustStreamVolume(st, d, 0)
+                          } catch (e: Exception) {
+                          }
+                      }
+                  } catch (e: Exception) {
+                  }
+              }
+
+              // ---------- web answer (current information) ----------
+
+              private fun startWebAnswer(bubble: TextView, key: String) {
+                  bubble.text = "🌐 انٹرنیٹ پر دیکھ رہی ہوں…"
+                  setStatus("🌐 تازہ معلومات…")
+                  val myId = reqId
+                  thread {
+                      var out: String? = null
+                      var err: String? = null
+                      try {
+                          val now = java.text.SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm", Locale.ENGLISH).format(java.util.Date())
+                          val msgs = JSONArray()
+                          msgs.put(JSONObject().put("role", "system").put("content", WEB_SYSTEM + " Today is " + now + "."))
+                          val start = maxOf(0, history.length() - 10)
+                          for (i in start until history.length()) msgs.put(history.get(i))
+                          out = Groq.chat(key, WEB_MODEL, msgs, 2048)
+                      } catch (e: Exception) {
+                          err = e.message ?: e.javaClass.simpleName
+                      }
+                      val o = out
+                      val er = err
+                      runOnUiThread {
+                          if (myId != reqId) return@runOnUiThread
+                          if (o != null && o.isNotBlank()) {
+                              finishReply(bubble, o)
+                          } else {
+                              busy = false
+                              thinkingView = null
+                              if (history.length() > 0) history.remove(history.length() - 1)
+                              bubble.text = "⚠️ انٹرنیٹ سے جواب نہیں آیا: " + (er ?: "")
+                              setStatus("")
+                              resumeListening()
+                          }
+                      }
+                  }
+              }
+
+              // ---------- Termux ----------
+
+              private fun confirmCommand(say: String, cmd: String): Boolean {
+                  val latch = CountDownLatch(1)
+                  var ok = false
+                  runOnUiThread {
+                      AlertDialog.Builder(this)
+                          .setTitle("💻 ٹرمکس میں چلاؤں؟")
+                          .setMessage(say + "\n\n" + cmd)
+                          .setPositiveButton("چلاؤ") { _, _ ->
+                              ok = true
+                              latch.countDown()
+                          }
+                          .setNegativeButton("نہیں") { _, _ -> latch.countDown() }
+                          .setOnCancelListener { latch.countDown() }
+                          .show()
+                  }
+                  latch.await(5, TimeUnit.MINUTES)
+                  return ok
+              }
+
+              private fun startTermuxTask(goal: String, bubble: TextView, key: String) {
+                  if (checkSelfPermission("com.termux.permission.RUN_COMMAND") != PackageManager.PERMISSION_GRANTED) {
+                      requestPermissions(arrayOf("com.termux.permission.RUN_COMMAND"), 3)
+                      busy = false
+                      thinkingView = null
+                      if (history.length() > 0) history.remove(history.length() - 1)
+                      bubble.text = "💻 ٹرمکس چلانے کی اجازت دیں، پھر دوبارہ کہیں۔"
+                      setStatus("")
+                      return
+                  }
+                  bubble.text = "💻 ٹرمکس کا کام سوچ رہی ہوں…"
+                  history.put(JSONObject().put("role", "assistant").put("content", "ٹھیک ہے، ٹرمکس میں کرتی ہوں: " + goal))
+                  val model = prefs.getString("model", DEFAULT_MODEL) ?: DEFAULT_MODEL
+                  val myId = reqId
+                  thread {
+                      val msgs = JSONArray()
+                      msgs.put(JSONObject().put("role", "system").put("content", TERMUX_PROMPT))
+                      msgs.put(JSONObject().put("role", "user").put("content", goal))
+                      var finalText = "⏳ بہت قدم ہو گئے، کام ادھورا رہ سکتا ہے۔"
+                      for (step in 1..8) {
+                          if (myId != reqId) return@thread
+                          val out = try {
+                              Groq.chat(key, model, msgs, 2000)
+                          } catch (e: Exception) {
+                              finalText = "⚠️ " + (e.message ?: "نیٹ ایرر")
+                              break
+                          }
+                          msgs.put(JSONObject().put("role", "assistant").put("content", out))
+                          var j: JSONObject? = null
+                          try {
+                              j = JSONObject(out.substring(out.indexOf('{'), out.lastIndexOf('}') + 1))
+                          } catch (e: Exception) {
+                          }
+                          if (j == null) {
+                              finalText = out
+                              break
+                          }
+                          val say = j.optString("say")
+                          val cmd = j.optString("cmd")
+                          if (j.optBoolean("done", false) || cmd.isBlank()) {
+                              finalText = if (say.isBlank()) "✅ ہو گیا" else say
+                              break
+                          }
+                          runOnUiThread { setStatus("💻 " + say) }
+                          if (!confirmCommand(say, cmd)) {
+                              finalText = "ٹھیک ہے، کمانڈ نہیں چلائی۔"
+                              break
+                          }
+                          runOnUiThread { setStatus("💻 چل رہی ہے…") }
+                          val res = Termux.run(applicationContext, cmd)
+                          msgs.put(JSONObject().put("role", "user").put("content", "Command output:\n" + res.takeLast(3000)))
+                      }
+                      val ft = finalText
+                      runOnUiThread {
+                          if (myId != reqId) return@runOnUiThread
+                          finishReply(bubble, ft)
+                      }
+                  }
+              }
+
+              // ---------- update ----------
+
+              private fun checkUpdate(manual: Boolean) {
+                  if (manual) setStatus("⬆️ دیکھ رہی ہوں…")
+                  thread {
+                      var info: Updater.Info? = null
+                      var failed = false
+                      try {
+                          info = Updater.latest()
+                      } catch (e: Exception) {
+                          failed = true
+                      }
+                      val inf = info
+                      val bad = failed
+                      runOnUiThread {
+                          val cur = Updater.installedBuild(this)
+                          if (inf != null && inf.build > cur) {
+                              if (manual) {
+                                  AlertDialog.Builder(this)
+                                      .setTitle("⬆️ نیا ورژن")
+                                      .setMessage("ورژن " + cur + " سے " + inf.build + " پر اپڈیٹ کریں؟")
+                                      .setPositiveButton("اپڈیٹ کریں") { _, _ -> doUpdate(inf) }
+                                      .setNegativeButton("بعد میں", null)
+                                      .show()
+                              } else {
+                                  setStatus("⬆️ نیا ورژن " + inf.build + " موجود ہے، ⚙ میں اپڈیٹ دبائیں")
+                              }
+                          } else if (manual) {
+                              setStatus(if (bad || inf == null) "⚠️ چیک نہیں ہو سکا" else "✅ آپ کے پاس تازہ ورژن ہے")
+                          }
+                      }
+                  }
+              }
+
+              private fun doUpdate(info: Updater.Info) {
+                  setStatus("⬇️ ڈاؤن لوڈ ہو رہا ہے…")
+                  thread {
+                      try {
+                          Updater.install(this, info) { p -> runOnUiThread { setStatus(p) } }
+                          runOnUiThread { setStatus("📦 انسٹالر کھل رہا ہے، Install دبائیں") }
+                      } catch (e: Exception) {
+                          runOnUiThread { setStatus("⚠️ " + (e.message ?: e.javaClass.simpleName)) }
+                      }
                   }
               }
 
@@ -563,7 +1206,12 @@ jobs:
 
               private fun stopAll() {
                   reqId++
+                  convo = false
+                  muteBeep(false)
                   tts?.stop()
+                  agent?.cancelled = true
+                  agent = null
+                  Groq.cancel()
                   if (listening) {
                       recognizer?.cancel()
                       listening = false
@@ -575,58 +1223,94 @@ jobs:
                       thinkingView?.let { chatBox.removeView(it) }
                       thinkingView = null
                   }
-                  val c = currentConn
-                  if (c != null) {
-                      thread {
-                          try {
-                              c.disconnect()
-                          } catch (e: Exception) {
-                          }
-                      }
-                  }
                   setStatus("⏹ روک دیا")
               }
 
-              // ---------- voice out ----------
+              // ---------- voice out (only when the user spoke) ----------
 
-              private fun speak(t: String) {
-                  val engine = tts ?: return
-                  if (!ttsReady) return
-                  val clean = t.replace(Regex("[*#_`>~|]"), " ").take(3500)
+              private fun speak(t: String): Boolean {
+                  val engine = tts ?: return false
+                  if (!ttsReady) return false
+                  val clean = t.replace(Regex("```[\\s\\S]*?```"), " ").replace(Regex("[*#_`>~|]"), " ").take(3500)
+                  if (clean.isBlank()) return false
                   val candidates: List<Locale> = when {
                       clean.any { it in '\u0600'..'\u06FF' } -> listOf(Locale("ur", "PK"), Locale("ur", "IN"), Locale("ur"))
                       clean.any { it in '\u0900'..'\u097F' } -> listOf(Locale("hi", "IN"))
                       else -> listOf(Locale("en", "IN"), Locale.US)
                   }
-                  var ok = false
+                  var used: Locale? = null
                   for (l in candidates) {
                       val r = engine.setLanguage(l)
                       if (r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED) {
-                          ok = true
+                          used = l
                           break
                       }
                   }
-                  if (!ok) {
+                  if (used == null) {
                       setStatus("🔇 اس زبان کی آواز فون میں نہیں ہے (Settings میں Text-to-speech دیکھیں)")
-                      return
+                      return false
                   }
                   try {
-                      val lang = engine.voice?.locale?.language
-                      val female = engine.voices?.firstOrNull {
-                          it.locale.language == lang && it.name.contains("female", true) && !it.isNetworkConnectionRequired
+                      val saved = prefs.getString("voice_" + used.language, "") ?: ""
+                      var v: android.speech.tts.Voice? = null
+                      if (saved.isNotEmpty()) v = engine.voices?.firstOrNull { it.name == saved }
+                      if (v == null) {
+                          val lang = engine.voice?.locale?.language
+                          v = engine.voices?.firstOrNull {
+                              it.locale.language == lang && it.name.contains("female", true) && !it.isNetworkConnectionRequired
+                          }
                       }
-                      if (female != null) engine.setVoice(female)
+                      if (v != null) engine.setVoice(v)
                   } catch (e: Exception) {
                   }
                   engine.setPitch(1.15f)
                   engine.setSpeechRate(1.0f)
                   engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "myra")
+                  return true
+              }
+
+              private fun cycleVoice() {
+                  val e = tts ?: return
+                  if (!ttsReady) {
+                      setStatus("🔇 آواز کا انجن ابھی تیار نہیں")
+                      return
+                  }
+                  val loc = Locale.forLanguageTag(langs[langIdx])
+                  val r = e.setLanguage(loc)
+                  if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
+                      setStatus("🔇 اس زبان کی آواز فون میں نہیں ہے")
+                      return
+                  }
+                  val vs = try {
+                      e.voices.filter { it.locale.language == loc.language }.sortedBy { it.name }
+                  } catch (ex: Exception) {
+                      emptyList()
+                  }
+                  if (vs.isEmpty()) {
+                      setStatus("🔇 کوئی دوسری آواز نہیں ملی")
+                      return
+                  }
+                  val k = "voice_" + loc.language
+                  val cur = prefs.getString(k, "") ?: ""
+                  val idx = vs.indexOfFirst { it.name == cur }
+                  val ni = (idx + 1) % vs.size
+                  val next = vs[ni]
+                  prefs.edit().putString(k, next.name).apply()
+                  e.setVoice(next)
+                  val sample = when (loc.language) {
+                      "ur" -> "السلام علیکم، میں مایرا ہوں"
+                      "hi" -> "नमस्ते, मैं मायरा हूँ"
+                      else -> "Hello, I am Myra"
+                  }
+                  e.speak(sample, TextToSpeech.QUEUE_FLUSH, null, "sample")
+                  setStatus("🔊 آواز " + (ni + 1) + " / " + vs.size)
               }
 
               // ---------- voice in ----------
 
               private fun toggleMic() {
                   if (listening) {
+                      convo = false
                       recognizer?.stopListening()
                       return
                   }
@@ -634,15 +1318,22 @@ jobs:
                       requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
                       return
                   }
+                  convo = true
                   startListening()
               }
 
               override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
                   super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-                  if (requestCode == 1 && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                      startListening()
-                  } else {
-                      setStatus("🎤 مائیک کی اجازت نہیں ملی")
+                  val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+                  if (requestCode == 1) {
+                      if (granted) {
+                          convo = true
+                          startListening()
+                      } else {
+                          setStatus("🎤 مائیک کی اجازت نہیں ملی")
+                      }
+                  } else if (requestCode == 3) {
+                      setStatus(if (granted) "💻 ٹرمکس کی اجازت مل گئی، دوبارہ کہیں" else "⚠️ ٹرمکس کی اجازت نہیں ملی")
                   }
               }
 
@@ -663,6 +1354,7 @@ jobs:
                   listening = true
                   updateMic()
                   setStatus("👂 سن رہی ہوں…")
+                  muteBeep(true)
                   recognizer?.startListening(i)
               }
 
@@ -676,7 +1368,20 @@ jobs:
 
                   override fun onError(error: Int) {
                       listening = false
+                      muteBeep(false)
                       updateMic()
+                      if (convo) {
+                          errStreak++
+                          if (errStreak >= 4) {
+                              convo = false
+                              errStreak = 0
+                              setStatus("🎤 گفتگو روک دی، مائیک دبا کر دوبارہ شروع کریں")
+                          } else {
+                              setStatus("👂 سن رہی ہوں…")
+                              resumeListening()
+                          }
+                          return
+                      }
                       when (error) {
                           SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
                               setStatus("کچھ سنائی نہیں دیا، دوبارہ کوشش کریں")
@@ -693,11 +1398,13 @@ jobs:
 
                   override fun onResults(results: Bundle?) {
                       listening = false
+                      errStreak = 0
+                      muteBeep(false)
                       updateMic()
                       val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
                       if (!text.isNullOrBlank()) {
                           setStatus("")
-                          send(text)
+                          send(text, true)
                       } else {
                           setStatus("کچھ سنائی نہیں دیا، دوبارہ کوشش کریں")
                       }
@@ -705,6 +1412,686 @@ jobs:
               }
           }
           MYRA_EOF
+          mkdir -p "$(dirname app/src/main/java/com/myra/app/MyraAssistant.kt)"
+          cat > app/src/main/java/com/myra/app/MyraAssistant.kt <<'MYRA_EOF'
+          package com.myra.app
+
+          import android.content.Context
+          import android.content.Intent
+          import android.os.Bundle
+          import android.service.voice.VoiceInteractionService
+          import android.service.voice.VoiceInteractionSession
+          import android.service.voice.VoiceInteractionSessionService
+
+          class MyraInteractionService : VoiceInteractionService()
+
+          class MyraSessionService : VoiceInteractionSessionService() {
+              override fun onNewSession(args: Bundle?): VoiceInteractionSession {
+                  return MyraSession(this)
+              }
+          }
+
+          class MyraSession(ctx: Context) : VoiceInteractionSession(ctx) {
+              override fun onShow(args: Bundle?, showFlags: Int) {
+                  super.onShow(args, showFlags)
+                  val i = Intent(context, MainActivity::class.java)
+                  i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                  i.putExtra("assist", true)
+                  try {
+                      startAssistantActivity(i)
+                  } catch (e: Throwable) {
+                      try {
+                          context.startActivity(i)
+                      } catch (e2: Throwable) {
+                      }
+                  }
+                  finish()
+              }
+          }
+          MYRA_EOF
+          mkdir -p "$(dirname app/src/main/java/com/myra/app/MyraAccess.kt)"
+          cat > app/src/main/java/com/myra/app/MyraAccess.kt <<'MYRA_EOF'
+          package com.myra.app
+
+          import android.accessibilityservice.AccessibilityService
+          import android.accessibilityservice.GestureDescription
+          import android.content.Context
+          import android.content.Intent
+          import android.graphics.Bitmap
+          import android.graphics.Path
+          import android.graphics.Rect
+          import android.os.Build
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
+          import android.util.DisplayMetrics
+          import android.view.Display
+          import android.view.WindowManager
+          import android.view.accessibility.AccessibilityEvent
+          import android.view.accessibility.AccessibilityNodeInfo
+          import android.widget.Toast
+          import java.util.concurrent.CountDownLatch
+          import java.util.concurrent.Executors
+          import java.util.concurrent.TimeUnit
+
+          class MyraAccess : AccessibilityService() {
+
+              companion object {
+                  @Volatile
+                  var inst: MyraAccess? = null
+              }
+
+              private val exec = Executors.newSingleThreadExecutor()
+
+              override fun onServiceConnected() {
+                  super.onServiceConnected()
+                  inst = this
+              }
+
+              override fun onUnbind(intent: Intent?): Boolean {
+                  inst = null
+                  return super.onUnbind(intent)
+              }
+
+              override fun onDestroy() {
+                  inst = null
+                  super.onDestroy()
+              }
+
+              override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+
+              override fun onInterrupt() {}
+
+              fun toast(s: String) {
+                  Handler(Looper.getMainLooper()).post {
+                      Toast.makeText(applicationContext, s, Toast.LENGTH_SHORT).show()
+                  }
+              }
+
+              fun launch(i: Intent): Boolean {
+                  return try {
+                      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                      startActivity(i)
+                      true
+                  } catch (e: Exception) {
+                      false
+                  }
+              }
+
+              fun bringMyra() {
+                  try {
+                      val i = Intent(this, MainActivity::class.java)
+                      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                      startActivity(i)
+                  } catch (e: Exception) {
+                  }
+              }
+
+              fun realSize(): Pair<Int, Int> {
+                  val dm = DisplayMetrics()
+                  val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                  wm.defaultDisplay.getRealMetrics(dm)
+                  return Pair(dm.widthPixels, dm.heightPixels)
+              }
+
+              private fun gesture(p: Path, dur: Long): Boolean {
+                  val latch = CountDownLatch(1)
+                  var ok = false
+                  val g = GestureDescription.Builder()
+                      .addStroke(GestureDescription.StrokeDescription(p, 0, dur))
+                      .build()
+                  val started = dispatchGesture(g, object : GestureResultCallback() {
+                      override fun onCompleted(gestureDescription: GestureDescription?) {
+                          ok = true
+                          latch.countDown()
+                      }
+
+                      override fun onCancelled(gestureDescription: GestureDescription?) {
+                          latch.countDown()
+                      }
+                  }, null)
+                  if (!started) return false
+                  latch.await(5, TimeUnit.SECONDS)
+                  return ok
+              }
+
+              fun tap(x: Float, y: Float, dur: Long): Boolean {
+                  val p = Path()
+                  p.moveTo(x, y)
+                  return gesture(p, dur)
+              }
+
+              fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, dur: Long): Boolean {
+                  val p = Path()
+                  p.moveTo(x1, y1)
+                  p.lineTo(x2, y2)
+                  return gesture(p, dur)
+              }
+
+              fun clickText(t: String): Boolean {
+                  if (t.isBlank()) return false
+                  val root = rootInActiveWindow ?: return false
+                  val list = root.findAccessibilityNodeInfosByText(t)
+                  for (nd in list) {
+                      var c: AccessibilityNodeInfo? = nd
+                      var d = 0
+                      while (c != null && !c.isClickable && d < 6) {
+                          c = c.parent
+                          d++
+                      }
+                      if (c != null && c.isClickable) {
+                          if (c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+                      }
+                  }
+                  return false
+              }
+
+              fun typeText(s: String): Boolean {
+                  val root = rootInActiveWindow ?: return false
+                  val f = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+                  val b = Bundle()
+                  b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, s)
+                  return f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b)
+              }
+
+              fun screenText(): String {
+                  val root = rootInActiveWindow ?: return "(screen not readable)"
+                  val size = realSize()
+                  val w = size.first
+                  val h = size.second
+                  val sb = StringBuilder()
+                  var n = 0
+                  fun walk(nd: AccessibilityNodeInfo?, depth: Int) {
+                      if (nd == null || n > 80 || depth > 30) return
+                      val label = (nd.text ?: nd.contentDescription ?: "").toString().trim()
+                      if (nd.isVisibleToUser && (label.isNotEmpty() || nd.isClickable)) {
+                          val r = Rect()
+                          nd.getBoundsInScreen(r)
+                          if (r.width() > 0 && r.height() > 0) {
+                              sb.append("- ").append(label.take(60))
+                              if (nd.isClickable) sb.append(" [click]")
+                              sb.append(" @").append(r.centerX() * 1000 / w).append(",").append(r.centerY() * 1000 / h).append("\n")
+                              n++
+                          }
+                      }
+                      for (i in 0 until nd.childCount) walk(nd.getChild(i), depth + 1)
+                  }
+                  walk(root, 0)
+                  return sb.toString()
+              }
+
+              fun screenshot(): Bitmap? {
+                  if (Build.VERSION.SDK_INT < 30) return null
+                  val latch = CountDownLatch(1)
+                  var bmp: Bitmap? = null
+                  try {
+                      takeScreenshot(Display.DEFAULT_DISPLAY, exec, object : TakeScreenshotCallback {
+                          override fun onSuccess(result: ScreenshotResult) {
+                              try {
+                                  val hb = result.hardwareBuffer
+                                  val b = Bitmap.wrapHardwareBuffer(hb, result.colorSpace)
+                                  bmp = b?.copy(Bitmap.Config.ARGB_8888, false)
+                                  hb.close()
+                              } catch (e: Exception) {
+                              }
+                              latch.countDown()
+                          }
+
+                          override fun onFailure(errorCode: Int) {
+                              latch.countDown()
+                          }
+                      })
+                  } catch (e: Exception) {
+                      return null
+                  }
+                  latch.await(5, TimeUnit.SECONDS)
+                  return bmp
+              }
+
+              fun appNames(): List<String> {
+                  val pm = packageManager
+                  val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                  return pm.queryIntentActivities(i, 0).map { it.loadLabel(pm).toString() }.distinct().sorted()
+              }
+
+              fun openApp(name: String): Boolean {
+                  if (name.isBlank()) return false
+                  val pm = packageManager
+                  val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                  val list = pm.queryIntentActivities(i, 0)
+                  val q = name.trim().lowercase()
+                  val m = list.firstOrNull { it.loadLabel(pm).toString().lowercase() == q }
+                      ?: list.firstOrNull { it.loadLabel(pm).toString().lowercase().contains(q) }
+                      ?: return false
+                  val li = pm.getLaunchIntentForPackage(m.activityInfo.packageName) ?: return false
+                  li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                  startActivity(li)
+                  return true
+              }
+          }
+          MYRA_EOF
+          mkdir -p "$(dirname app/src/main/java/com/myra/app/Agent.kt)"
+          cat > app/src/main/java/com/myra/app/Agent.kt <<'MYRA_EOF'
+          package com.myra.app
+
+          import android.accessibilityservice.AccessibilityService
+          import android.content.Intent
+          import android.graphics.Bitmap
+          import android.net.Uri
+          import android.provider.AlarmClock
+          import android.provider.CalendarContract
+          import android.util.Base64
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import java.io.ByteArrayOutputStream
+          import java.net.URLEncoder
+          import java.text.SimpleDateFormat
+          import java.util.Date
+          import java.util.Locale
+
+          class Agent(
+              private val key: String,
+              private val vmodel: String,
+              private val onSay: (String) -> Unit
+          ) {
+              @Volatile
+              var cancelled = false
+
+              private val sys = """
+          You control an Android phone for its owner, who asked you to do a task.
+          Every turn you get the task, what you did so far, a list of on-screen items and usually a screenshot.
+          Positions use a 0-1000 scale: x from the left edge, y from the top edge.
+          Reply with exactly ONE JSON object and nothing else, in this shape:
+          {"say":"short Urdu sentence about what you do now","action":"...","x":0,"y":0,"x2":0,"y2":0,"text":"","app":"","url":"","number":"","hour":0,"minute":0,"seconds":0,"title":"","start":""}
+          Actions: open_app (app = an app name from the installed list), tap (x,y), long_press (x,y), swipe (x,y,x2,y2), click_text (text), type (text, goes into the focused input), back, home, recents, scroll_down, scroll_up, wait, done.
+          Shortcuts: open_url (url; use it for websites, GitHub and Google searches such as https://www.google.com/search?q=...), dial (number), sms (number, text), whatsapp (number with country code, text: opens the chat with the message ready, then tap the send button), alarm (hour, minute in 24h, text), timer (seconds), calendar (title, start as yyyy-MM-dd HH:mm: opens the new event screen, then tap Save).
+          For apps and contacts without a shortcut, open the app and use the screen.
+          Prefer click_text or tap on listed items. Use done when the task is finished or impossible, and put the result in say.
+          Do one step at a time. Never buy anything, pay, delete data or send a message unless the owner clearly asked for it.
+          """.trimIndent()
+
+              fun run(goal: String): String {
+                  val first = MyraAccess.inst ?: return "⚠️ پہلے فون کی Accessibility میں Myra کو آن کریں۔"
+                  val apps = first.appNames().joinToString(", ").take(3500)
+                  val done = StringBuilder()
+                  var bad = 0
+                  for (step in 1..30) {
+                      if (cancelled) return "⏹ روک دیا"
+                      val a = MyraAccess.inst ?: return "⚠️ Accessibility بند ہو گئی۔"
+                      val size = a.realSize()
+                      val w = size.first
+                      val h = size.second
+                      val items = a.screenText()
+                      val shot = a.screenshot()
+
+                      val now = SimpleDateFormat("EEEE yyyy-MM-dd HH:mm", Locale.ENGLISH).format(Date())
+                      val txt = "Task: " + goal +
+                          "\nNow: " + now +
+                          "\nStep: " + step +
+                          "\nInstalled apps: " + apps +
+                          "\nDone so far:\n" + done.toString().takeLast(1200) +
+                          "\nOn-screen items:\n" + items
+                      val content = JSONArray()
+                      content.put(JSONObject().put("type", "text").put("text", txt))
+                      if (shot != null) {
+                          val s = 768f / maxOf(shot.width, shot.height)
+                          val sm = if (s < 1f) Bitmap.createScaledBitmap(shot, (shot.width * s).toInt(), (shot.height * s).toInt(), true) else shot
+                          val bos = ByteArrayOutputStream()
+                          sm.compress(Bitmap.CompressFormat.JPEG, 60, bos)
+                          val b64 = Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
+                          content.put(
+                              JSONObject().put("type", "image_url")
+                                  .put("image_url", JSONObject().put("url", "data:image/jpeg;base64," + b64))
+                          )
+                      }
+                      val msgs = JSONArray()
+                      msgs.put(JSONObject().put("role", "system").put("content", sys))
+                      msgs.put(JSONObject().put("role", "user").put("content", content))
+
+                      val out = try {
+                          Groq.chat(key, vmodel, msgs, 500)
+                      } catch (e: Exception) {
+                          if (cancelled) return "⏹ روک دیا"
+                          return "⚠️ " + (e.message ?: "نیٹ ایرر")
+                      }
+
+                      var j: JSONObject? = null
+                      try {
+                          j = JSONObject(out.substring(out.indexOf('{'), out.lastIndexOf('}') + 1))
+                      } catch (e: Exception) {
+                      }
+                      if (j == null) {
+                          bad++
+                          if (bad > 3) return "⚠️ مجھے سمجھ نہیں آیا کہ آگے کیا کروں"
+                          continue
+                      }
+
+                      val act = j.optString("action")
+                      val say = j.optString("say")
+                      if (say.isNotBlank()) onSay(say)
+                      val px = j.optDouble("x", 500.0).toFloat() / 1000f * w
+                      val py = j.optDouble("y", 500.0).toFloat() / 1000f * h
+                      val px2 = j.optDouble("x2", 500.0).toFloat() / 1000f * w
+                      val py2 = j.optDouble("y2", 500.0).toFloat() / 1000f * h
+                      val text = j.optString("text")
+                      val app = j.optString("app")
+                      val url = j.optString("url")
+                      val number = j.optString("number")
+                      val title = j.optString("title")
+                      val start = j.optString("start")
+
+                      var ok = true
+                      when (act) {
+                          "done" -> return if (say.isBlank()) "✅ ہو گیا" else say
+                          "tap" -> ok = a.tap(px, py, 60)
+                          "long_press" -> ok = a.tap(px, py, 800)
+                          "swipe" -> ok = a.swipe(px, py, px2, py2, 450)
+                          "click_text" -> ok = a.clickText(text)
+                          "type" -> ok = a.typeText(text)
+                          "back" -> ok = a.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                          "home" -> ok = a.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                          "recents" -> ok = a.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
+                          "open_app" -> ok = a.openApp(app)
+                          "scroll_down" -> ok = a.swipe(w * 0.5f, h * 0.7f, w * 0.5f, h * 0.3f, 400)
+                          "scroll_up" -> ok = a.swipe(w * 0.5f, h * 0.3f, w * 0.5f, h * 0.7f, 400)
+                          "open_url" -> ok = a.launch(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                          "dial" -> ok = a.launch(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + number)))
+                          "sms" -> {
+                              val i = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + number))
+                              i.putExtra("sms_body", text)
+                              ok = a.launch(i)
+                          }
+                          "whatsapp" -> {
+                              val link = "https://wa.me/" + number.filter { it.isDigit() } + "?text=" + URLEncoder.encode(text, "UTF-8")
+                              val i = Intent(Intent.ACTION_VIEW, Uri.parse(link))
+                              i.setPackage("com.whatsapp")
+                              ok = a.launch(i) || a.launch(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+                          }
+                          "alarm" -> {
+                              val i = Intent(AlarmClock.ACTION_SET_ALARM)
+                              i.putExtra(AlarmClock.EXTRA_HOUR, j.optInt("hour", 7))
+                              i.putExtra(AlarmClock.EXTRA_MINUTES, j.optInt("minute", 0))
+                              i.putExtra(AlarmClock.EXTRA_MESSAGE, text)
+                              i.putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                              ok = a.launch(i)
+                          }
+                          "timer" -> {
+                              val i = Intent(AlarmClock.ACTION_SET_TIMER)
+                              i.putExtra(AlarmClock.EXTRA_LENGTH, j.optInt("seconds", 60))
+                              i.putExtra(AlarmClock.EXTRA_MESSAGE, text)
+                              i.putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                              ok = a.launch(i)
+                          }
+                          "calendar" -> {
+                              val ms = try {
+                                  SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).parse(start)?.time
+                              } catch (e: Exception) {
+                                  null
+                              }
+                              val i = Intent(Intent.ACTION_INSERT)
+                              i.data = CalendarContract.Events.CONTENT_URI
+                              i.putExtra(CalendarContract.Events.TITLE, title)
+                              if (ms != null) {
+                                  i.putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, ms)
+                                  i.putExtra(CalendarContract.EXTRA_EVENT_END_TIME, ms + 3600000L)
+                              }
+                              ok = a.launch(i)
+                          }
+                          "wait" -> Thread.sleep(1500)
+                          else -> ok = false
+                      }
+                      done.append(step).append(". ").append(act).append(" ").append(say)
+                      if (!ok) done.append(" (failed)")
+                      done.append("\n")
+                      Thread.sleep(1200)
+                  }
+                  return "⏳ بہت قدم ہو گئے، کام ادھورا رہ سکتا ہے۔"
+              }
+          }
+          MYRA_EOF
+          mkdir -p "$(dirname app/src/main/java/com/myra/app/Groq.kt)"
+          cat > app/src/main/java/com/myra/app/Groq.kt <<'MYRA_EOF'
+          package com.myra.app
+
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import java.net.HttpURLConnection
+          import java.net.URL
+          import kotlin.concurrent.thread
+
+          object Groq {
+
+              @Volatile
+              private var current: HttpURLConnection? = null
+
+              fun cancel() {
+                  val c = current
+                  if (c != null) {
+                      thread {
+                          try {
+                              c.disconnect()
+                          } catch (e: Exception) {
+                          }
+                      }
+                  }
+              }
+
+              fun chat(key: String, model: String, messages: JSONArray, maxTokens: Int): String {
+                  val body = JSONObject()
+                  body.put("model", model)
+                  body.put("messages", messages)
+                  body.put("max_completion_tokens", maxTokens)
+                  if (model.contains("gpt-oss")) body.put("reasoning_effort", "low")
+
+                  val conn = URL("https://api.groq.com/openai/v1/chat/completions").openConnection() as HttpURLConnection
+                  current = conn
+                  try {
+                      conn.requestMethod = "POST"
+                      conn.connectTimeout = 20000
+                      conn.readTimeout = 90000
+                      conn.doOutput = true
+                      conn.setRequestProperty("Authorization", "Bearer $key")
+                      conn.setRequestProperty("Content-Type", "application/json")
+                      conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                      val code = conn.responseCode
+                      val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                      val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                      val json = try {
+                          JSONObject(text)
+                      } catch (e: Exception) {
+                          throw Exception("سرور سے غلط جواب آیا (HTTP $code)")
+                      }
+                      if (code !in 200..299) {
+                          val em = json.optJSONObject("error")?.optString("message")
+                          throw Exception(if (em.isNullOrBlank()) "HTTP $code" else em)
+                      }
+                      val message = json.getJSONArray("choices").getJSONObject(0).getJSONObject("message")
+                      return if (message.isNull("content")) "" else message.getString("content").trim()
+                  } finally {
+                      current = null
+                      conn.disconnect()
+                  }
+              }
+          }
+          MYRA_EOF
+          mkdir -p "$(dirname app/src/main/java/com/myra/app/Updater.kt)"
+          cat > app/src/main/java/com/myra/app/Updater.kt <<'MYRA_EOF'
+          package com.myra.app
+
+          import android.app.PendingIntent
+          import android.content.BroadcastReceiver
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.PackageInstaller
+          import android.os.Build
+          import android.widget.Toast
+          import org.json.JSONObject
+          import java.net.HttpURLConnection
+          import java.net.URL
+
+          object Updater {
+
+              const val REPO = "ronaldu1234564-web/Myra-"
+
+              class Info(val build: Int, val url: String)
+
+              @Suppress("DEPRECATION")
+              fun installedBuild(ctx: Context): Int {
+                  return try {
+                      ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionCode
+                  } catch (e: Exception) {
+                      0
+                  }
+              }
+
+              fun latest(): Info? {
+                  val c = URL("https://api.github.com/repos/" + REPO + "/releases/latest").openConnection() as HttpURLConnection
+                  try {
+                      c.connectTimeout = 15000
+                      c.readTimeout = 15000
+                      c.setRequestProperty("Accept", "application/vnd.github+json")
+                      if (c.responseCode != 200) return null
+                      val j = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+                      val tag = j.optString("tag_name").removePrefix("v").toIntOrNull() ?: return null
+                      val assets = j.optJSONArray("assets") ?: return null
+                      for (i in 0 until assets.length()) {
+                          val a = assets.getJSONObject(i)
+                          if (a.optString("name").endsWith(".apk")) {
+                              return Info(tag, a.getString("browser_download_url"))
+                          }
+                      }
+                      return null
+                  } finally {
+                      c.disconnect()
+                  }
+              }
+
+              fun install(ctx: Context, info: Info, onProgress: (String) -> Unit) {
+                  val c = URL(info.url).openConnection() as HttpURLConnection
+                  c.instanceFollowRedirects = true
+                  c.connectTimeout = 20000
+                  c.readTimeout = 60000
+                  if (c.responseCode != 200) throw Exception("ڈاؤن لوڈ نہیں ہوا (HTTP " + c.responseCode + ")")
+                  val total = c.contentLength.toLong()
+                  val pi = ctx.packageManager.packageInstaller
+                  val id = pi.createSession(PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL))
+                  val s = pi.openSession(id)
+                  try {
+                      s.openWrite("Myra.apk", 0, total).use { out ->
+                          val buf = ByteArray(65536)
+                          var done = 0L
+                          c.inputStream.use { ins ->
+                              while (true) {
+                                  val n = ins.read(buf)
+                                  if (n < 0) break
+                                  out.write(buf, 0, n)
+                                  done += n
+                                  if (total > 0) onProgress("⬇️ " + (done * 100 / total) + "%")
+                              }
+                          }
+                          s.fsync(out)
+                      }
+                      val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                          (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                      val pend = PendingIntent.getBroadcast(ctx, id, Intent(ctx, InstallReceiver::class.java), flags)
+                      s.commit(pend.intentSender)
+                  } catch (e: Exception) {
+                      try {
+                          s.abandon()
+                      } catch (e2: Exception) {
+                      }
+                      throw e
+                  } finally {
+                      s.close()
+                      c.disconnect()
+                  }
+              }
+          }
+
+          class InstallReceiver : BroadcastReceiver() {
+              @Suppress("DEPRECATION")
+              override fun onReceive(context: Context, intent: Intent) {
+                  val st = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -1)
+                  if (st == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                      val act = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+                      if (act != null) {
+                          act.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                          context.startActivity(act)
+                      }
+                  } else if (st != PackageInstaller.STATUS_SUCCESS) {
+                      val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: st.toString()
+                      Toast.makeText(context, "⚠️ اپڈیٹ نہیں ہوئی: " + msg, Toast.LENGTH_LONG).show()
+                  }
+              }
+          }
+          MYRA_EOF
+          mkdir -p "$(dirname app/src/main/java/com/myra/app/Termux.kt)"
+          cat > app/src/main/java/com/myra/app/Termux.kt <<'MYRA_EOF'
+          package com.myra.app
+
+          import android.app.PendingIntent
+          import android.content.BroadcastReceiver
+          import android.content.Context
+          import android.content.Intent
+          import android.os.Build
+          import java.util.concurrent.CountDownLatch
+          import java.util.concurrent.TimeUnit
+
+          object Termux {
+
+              @Volatile
+              var onResult: ((String) -> Unit)? = null
+
+              fun run(ctx: Context, cmd: String): String {
+                  val latch = CountDownLatch(1)
+                  var res = ""
+                  onResult = { s ->
+                      res = s
+                      latch.countDown()
+                  }
+                  val i = Intent("com.termux.RUN_COMMAND")
+                  i.setClassName("com.termux", "com.termux.app.RunCommandService")
+                  i.putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash")
+                  i.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-c", cmd))
+                  i.putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home")
+                  i.putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
+                  val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                      (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                  val pi = PendingIntent.getBroadcast(ctx, 77, Intent(ctx, TermuxReceiver::class.java), flags)
+                  i.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", pi)
+                  try {
+                      ctx.startService(i)
+                  } catch (e: Exception) {
+                      onResult = null
+                      return "ERROR: could not reach Termux (" + (e.message ?: "unknown") + "). Is allow-external-apps=true set and Termux installed?"
+                  }
+                  val ok = latch.await(120, TimeUnit.SECONDS)
+                  onResult = null
+                  return if (ok) res else "ERROR: timeout after 120 seconds"
+              }
+          }
+
+          class TermuxReceiver : BroadcastReceiver() {
+              override fun onReceive(context: Context, intent: Intent) {
+                  val b = intent.getBundleExtra("result")
+                  val sb = StringBuilder()
+                  if (b == null) {
+                      sb.append("ERROR: no result from Termux")
+                  } else {
+                      sb.append("exit code: ").append(b.getInt("exitCode", -1)).append("\n")
+                      val so = b.getString("stdout") ?: ""
+                      val se = b.getString("stderr") ?: ""
+                      val em = b.getString("errmsg") ?: ""
+                      if (so.isNotEmpty()) sb.append("stdout:\n").append(so).append("\n")
+                      if (se.isNotEmpty()) sb.append("stderr:\n").append(se).append("\n")
+                      if (em.isNotEmpty()) sb.append("error: ").append(em).append("\n")
+                  }
+                  Termux.onResult?.invoke(sb.toString())
+              }
+          }
+          MYRA_EOF
+      - name: Create signing key
+        run: printf '%s' "MIIKIAIBAzCCCcoGCSqGSIb3DQEHAaCCCbsEggm3MIIJszCCBaoGCSqGSIb3DQEHAaCCBZsEggWXMIIFkzCCBY8GCyqGSIb3DQEMCgECoIIFQDCCBTwwZgYJKoZIhvcNAQUNMFkwOAYJKoZIhvcNAQUMMCsEFNi2Y9MIqZ7NVOHVOgxIUVxd1kIaAgInEAIBIDAMBggqhkiG9w0CCQUAMB0GCWCGSAFlAwQBKgQQsSn5kYTArUOBUGmMgkfxGgSCBNA1XDm7b68UZ44ua/Hk8EP+twra0dV/GrL3szCwQqMugpbr1GAqRJtO9OyYB0W28tije8FB8CVOCsOey8pMcJIUQjZDItEkbRt/fslB16W/aloGMN2l0wHMgAl8ec/79bKQqLeHnzJw8Zi0uS7PJzzTZbzhoNDGz6hOPKlu3ynILc1/M5QyIpAxU9m4oYPNm4laL9UCpqAacnnWUn6wzG1b01HQhdBibvW1dRrRhu01/ak4/KabeaRq44t1en1pu8Ws5SE8VY2fz4BxhsnFWfbRpXN3OEb9OY5neW8w3rK7cZhQhpGJN/lBwdcTLAhBUVvbYNUxtZ1MV/KPwaMVwBJsvxV+x8u9lt2NvkY7CH7bMe5vardyF4xYJR5f8HL9iHiAqkHq4V3+ohVFHbvxQB0bw9wAzU2zxA1Xk2ezofP4vmUDrvPdz1btu/LQbIUzruXC+pEJ4R3+5t92zSsBshI+aWgRHEd7b9ZYbUWxo7ViqnH8AOH//4rYWEsIJkAhdEcvF3cTjABxEZymbs7uIKgfArqDr7qRmKrHqbfRiVTz0VubH/48j0uxVcc8XBFlly2wwzRffHa1dt/b/u9ruGTo7sbZraxH09e47MiuqtgW75gp9rO6Vi63AKZ0MKj9//8rcQx/JeaYDwAuWQvbBABSeaD3foAUjjTWxpt1wGRQ1qk8cOadrbksnevY8Vb8i4oV4slhQvzo0CCzFHx4rjyEYa0RrPnNSnuN1WMdv/OQic7bQEn+GBJRlpjJ9xt8YH+tGr0JKNvED/4StwCc5sWJ9ZNj/9bO2q8e1GvVPUP5RFxfYyiLflshJqPLKLm53DzUz0B81/Jo0D9940VE+Bm4N2tV6h2tJtv2rRghb4H4YmHa5+P0R3Lp3s4MI2OEFj+pJEXafNUkORD8zZ4HsXs5GE1IODbDKXP2OzQvmRQA1sG7H0HZNl2FNbC5tSmG0ZCszNYSebNX1Iah0eAlFGhreD0rvReyu4KIQqvP75cxMziPZOERHj9vJIjcJNcCiypPJ1BGUhXYwdP99FaxY7XPnD5gmGs+FZniuODNWIUBVc+hiNpnPHHjwCUgkcgvYlWAm8BJv46RSj0M08LVy7nPja9m7QO5qPTleHJZgGrj7oyCodvf4AsB0b7ZF7xfiJTTKB8ChKJyvkxvULrZsKOxT5x2rKXL4TzTd7vMbnoWF2IioJcqqLt0kKR3HH+iLO+zt66a18hxG4bXjS6h/4hbnJniteBfHpg1TEsKyKxxjGw+L719IKTj6LaIV9sQRtzheWpNoKz9Vw7oboWh7MJA46ttBlBz16x1IjzhWeYdoVOuD7rlv8BJJvBKykMgY01cek8sUmbzhDfCUB7TPJ1Dl/vUyb7f1VOVcYV8wRiigku1LIdfk6IUQcuWgHnhNQav8uaTFbQGayJWzX9hP6VHKIhBUwFlYQXkUAsSjXWRpwBizvnGYnggW14bz0krT4IB5UJCY/n3qXpCnIMqg+BwNWDK4xEgRr+c+LPIPDeLtqXXbe2TuHvvE7it1pS9RegpBjT/C7P2wHzwfACCCTheAlKpdAhmdF7YHVIP7i8l1ZZ+06oz5JGwInJh4l1VZ59MFicUfKs1NN7H+5NLfYTcfOC+Dmg4EHRs4IZuaTy4lzE8MBcGCSqGSIb3DQEJFDEKHggAbQB5AHIAYTAhBgkqhkiG9w0BCRUxFAQSVGltZSAxNzk3MjQwMjY4ODYzMIIEAQYJKoZIhvcNAQcGoIID8jCCA+4CAQAwggPnBgkqhkiG9w0BBwEwZgYJKoZIhvcNAQUNMFkwOAYJKoZIhvcNAQUMMCsEFJ/KcSFvLnIzKZoodE2AalGvLt8kAgInEAIBIDAMBggqhkiG9w0CCQUAMB0GCWCGSAFlAwQBKgQQrjEeUcWvNB1kJq40AyP0u4CCA3Cwai+yYcM+NsiyykADrxITYhFb6cfxERFxGARpHQhdXT6dFyvdX7UUsb+DG7v09rO56aIjcWvr5mmGwzgRUDTblDMt+JghTJzrx+YY+4qQPSX/pLHnK+IBhIk6CUfD3kze/HZpn54a9zUrxJT2WEdOtOZdfHfU9pJZZWiOB2BcDRJS95gcjyPCWNOhzqxCxl47Oht1vvk1dbX2cz5+mTlfoCNO6QKR8TJ6KjN5k9hVcENa/V70rN+5Fe+W7yO8jy8C+smsJ0rKIiVnfW/fnEG1bvp81VpcWK0b7knsXJharuHUOV4MEYo04NtyvDoD3C5tvqxhl+hbIdGnrQysKzR7dW64YXM9sVOy8OEP3xe3gpYG2wzOJ8uW2vyUKh+Ppoc6M63Na6NZjIJk5qxwAKtXGe6HyN9IRElmo9uy9Lf6EMwAwR6P1A6LQAp0pss4z/CFyfwx53kV/GMXH/ldhOZQECWFspuimljI6RWTxc5tP/D7n02lvGxMkYDvoo2BhCiAh0CVuIN1AT224Gs2kzL8NqmOmyOtWkWAl9gdgof38jQiyEiBxyvRDt+eouk8cQBLOTJWBqsYmmkZ/+R8wx5c6kvatCAjP80v3xvFiHBDB8kcREGSVpq9HtC+lJtB+Gv+k66AWQmPVeaDnsNER19MtywPgUgPpwVkqYqBLTi9Diebhh3Fibiwt14pTvvvqJpX8mZbiEFSn1AGLLJQ60qbgaJJtMvwC3qD3NANSDNmG603oVtmjC76vXXqLVY/QKvMp5+7n6or6td5WVldeVclRdyyJ5XPzjPpxSKYcCI+zqV8zlGRTVE1j/WMvA/J0qZE3asZ5voLYzTF+DgNTb2wm67pQ3q0VbhrKu+ykMFXJRZyz5Quyrwizs3fPAkMwHkkfkstbg0J9j/qsw/7kdS2xxZD39lS0xxkxn5v7LfY70uWCWHND3mV6Tjtrz45aBey7skOepyrlIl4ok3JttS99orOyhm8N3itxrFVfBffYQvRTRr5kvx7zzIoYm0LPe29g3e7PtY/C05W5a1EYzRg0LRrZN7sK8ZdlnaBPz1/lxb+LQhx5RE0+v4x3dTK6K5BVBhoG3FxXEOJ+0OWPof4EhyzQQJFS5580/TLugryQA29Y6bpOvLejpcixLTOF48xd0sg67SHBjkrH5Iq6Z7dME0wMTANBglghkgBZQMEAgEFAAQg7Tc0cEpkHSSa3OowqTrO5gH5gIpS2gsn1UTeGRuOHzUEFMlMf6ipEqIW1Id5UT4rtnP2dbBSAgInEA==" | base64 -d > app/myra.jks
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -713,7 +2100,7 @@ jobs:
         with:
           gradle-version: '8.7'
       - name: Build APK
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: gradle assembleDebug -PmyraBuild=${{ github.run_number }} --no-daemon --stacktrace
       - name: Rename APK
         run: cp app/build/outputs/apk/debug/app-debug.apk Myra.apk
       - name: Publish APK as release
